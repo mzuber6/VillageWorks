@@ -1,0 +1,12 @@
+.gradle/
+.gradle-home/
+build/
+.deps/
+logs/
+run/
+bin/
+.DS_Store
+.idea/
+*.iml
+.vscode/
+docs/ChatLog.txt

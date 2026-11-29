@@ -1,0 +1,61 @@
+plugins {
+    id("net.fabricmc.fabric-loom") version "1.17.2"
+    `maven-publish`
+}
+
+group = "io.github.mzuber"
+version = "0.1.3"
+
+base {
+    archivesName.set("village-works")
+}
+
+dependencies {
+    minecraft("com.mojang:minecraft:${property("minecraft_version")}")
+    implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
+    implementation("net.fabricmc.fabric-api:fabric-api:0.158.0+26.2")
+}
+
+java {
+    toolchain.languageVersion.set(JavaLanguageVersion.of(25))
+    withSourcesJar()
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    options.release.set(25)
+}
+
+tasks.processResources {
+    val props = mapOf(
+        "version" to project.version,
+        "minecraft_version" to project.property("minecraft_version"),
+        "loader_version" to project.property("loader_version")
+    )
+
+    inputs.properties(props)
+    filesMatching("fabric.mod.json") {
+        expand(props)
+    }
+}
+
+val regressionTest = tasks.register<JavaExec>("regressionTest") {
+    dependsOn(tasks.testClasses)
+    classpath = files(sourceSets["test"].output, sourceSets["main"].output)
+    mainClass.set("io.github.mzuber.villageworks.CoreTest")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    })
+}
+val dialogTest = tasks.register<JavaExec>("dialogTest") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("io.github.mzuber.villageworks.DialogTest")
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    })
+}
+tasks.check { dependsOn(regressionTest, dialogTest) }
+
+// Regression checks use the standalone runner above; no test framework is needed.
+tasks.test { enabled = false }
