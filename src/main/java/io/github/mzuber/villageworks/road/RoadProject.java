@@ -4,6 +4,27 @@ import io.github.mzuber.villageworks.core.AbstractProject;
 import java.util.*;
 
 public final class RoadProject extends AbstractProject {
+    private RoadStyle style=RoadStyle.COUNTRY_TRAIL;
+    private GradingMode grading=GradingMode.MINIMAL;
+    private ConstructionPlan constructionPlan;
+    public RoadStyle style(){return style;}
+    public GradingMode grading(){return grading;}
+    public int surveyFeeFor(RoadStyle requested){return requested==style?surveyFee():3;}
+    public Optional<ConstructionPlan> constructionPlan(){return Optional.ofNullable(constructionPlan);}
+    public void configure(RoadStyle style,GradingMode grading){
+        requireEditable();
+        if(this.style!=style||this.grading!=grading){
+            this.style=Objects.requireNonNull(style);this.grading=Objects.requireNonNull(grading);constructionPlan=null;clearSurveyRetry();
+        }
+    }
+    public void clearConstructionPlan(){constructionPlan=null;}
+    public void setConstructionPlan(ConstructionPlan plan){
+        if(status()!=io.github.mzuber.villageworks.core.ProjectStatus.READY)throw new IllegalStateException("Survey required");
+        this.constructionPlan=Objects.requireNonNull(plan);
+    }
+    public void restorePlanning(RoadStyle style,GradingMode grading,ConstructionPlan plan){
+        this.style=style;this.grading=grading;this.constructionPlan=plan;
+    }
     private List<RoadPlanner.Point> route = List.of();
     private final List<RoadMarker> markers = new ArrayList<>();
 
@@ -14,7 +35,7 @@ public final class RoadProject extends AbstractProject {
     public void publishSurvey(List<RoadPlanner.Point> points) {
         if (points.isEmpty()) throw new IllegalArgumentException("Empty route");
         finishSurvey(true);
-        route = List.copyOf(points);
+        route = List.copyOf(points); constructionPlan=null;
     }
     public static RoadProject restore(UUID id, UUID owner, String name, List<RoadMarker> markers,
             io.github.mzuber.villageworks.core.ProjectStatus status, boolean paid, List<RoadPlanner.Point> route) {
@@ -32,14 +53,14 @@ public final class RoadProject extends AbstractProject {
             throw new IllegalArgumentException("Road markers must be in the same dimension");
         markers.add(position - 1, marker);
         invalidateSurvey();
-        route = List.of();
+        route = List.of(); constructionPlan=null;
     }
 
     public void removeMarker(int position) {
         requireEditable();
         markers.remove(position - 1);
         invalidateSurvey();
-        route = List.of();
+        route = List.of(); constructionPlan=null;
     }
 
     public void moveMarker(int from, int to) {
@@ -48,7 +69,7 @@ public final class RoadProject extends AbstractProject {
             throw new IndexOutOfBoundsException("Marker position");
         markers.add(to - 1, markers.remove(from - 1));
         invalidateSurvey();
-        route = List.of();
+        route = List.of(); constructionPlan=null;
     }
 
     public void reorderMarkers(List<RoadMarker> expected, List<Integer> order) {
@@ -60,7 +81,7 @@ public final class RoadProject extends AbstractProject {
         var reordered=order.stream().map(i->markers.get(i-1)).toList();
         if(markers.equals(reordered)) return;
         markers.clear(); markers.addAll(reordered);
-        invalidateSurvey(); route=List.of();
+        invalidateSurvey(); route=List.of(); constructionPlan=null;
     }
     @Override protected boolean canSurvey() { return markers.size() >= 2; }
 }

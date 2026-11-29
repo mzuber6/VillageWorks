@@ -21,10 +21,10 @@ public final class CoreTest {
         check(road.surveyFee() == 3);
         road.beginSurvey();
         road.finishSurvey(true);
-        check(road.status() == ProjectStatus.READY);
+        check(road.status() == ProjectStatus.READY && road.surveyFee()==3);
         road.insertMarker(2, c);
         check(road.markers().get(1).equals(c));
-        check(road.status() == ProjectStatus.PLANNING && road.surveyFee() == 0);
+        check(road.status() == ProjectStatus.PLANNING && road.surveyFee() == 3);
         road.moveMarker(2, 3);
         check(road.markers().get(2).equals(c));
         var original = road.markers();
@@ -73,11 +73,19 @@ public final class CoreTest {
             var store = new RoadStore(file); store.save(registry);
             var loaded = (RoadProject)store.load().find(surveyed.id()).orElseThrow();
             check(loaded.route().equals(route) && loaded.markers().equals(inputs));
-            check(loaded.surveyFee()==0 && loaded.status()==ProjectStatus.READY);
+            check(loaded.surveyFee()==3 && loaded.status()==ProjectStatus.READY);
             loaded.beginSurvey(); var interrupted=new ProjectRegistry(); interrupted.register(loaded);
             store.save(interrupted);
             var recovered=(RoadProject)store.load().find(loaded.id()).orElseThrow();
-            check(recovered.status()==ProjectStatus.PLANNING && recovered.surveyPaid() && recovered.route().isEmpty());
+            check(recovered.status()==ProjectStatus.PLANNING && recovered.hasSurveyRetry() && recovered.route().isEmpty() && recovered.surveyFee()==0);
+            check(recovered.surveyFeeFor(RoadStyle.TOWN_ROAD)==3);
+            recovered.beginSurvey();recovered.finishSurvey(false);
+            check(recovered.surveyFee()==0);
+            recovered.configure(RoadStyle.TOWN_ROAD,GradingMode.MODERATE);
+            check(recovered.surveyFee()==3);
+            recovered.beginSurvey();recovered.finishSurvey(false);
+            recovered.insertMarker(2,c);
+            check(recovered.surveyFee()==3);
         } finally { java.nio.file.Files.deleteIfExists(file); java.nio.file.Files.deleteIfExists(dir); }
         System.out.println("Village Works core checks passed");
     }

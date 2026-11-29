@@ -1,0 +1,11 @@
+package io.github.mzuber.villageworks.road;
+
+public enum RoadMaterial {
+    DIRT_PATH("Dirt path","minecraft:dirt_path"),
+    COARSE_DIRT("Coarse dirt","minecraft:coarse_dirt"),
+    PACKED_MUD("Packed mud","minecraft:packed_mud"),
+    MUD_BRICKS("Mud bricks","minecraft:mud_bricks"),
+    STONE("Stone","minecraft:stone");
+    public final String label,id;
+    RoadMaterial(String label,String id){this.label=label;this.id=id;}
+}

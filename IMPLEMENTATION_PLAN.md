@@ -9,8 +9,9 @@ loader 0.19.3, Subair multiplayer server. Standalone mod; no edits to existing m
 - Name-tag right-click lightning rods to register ordered markers; name irrelevant,
   consume tag on registration only. Subsequent interactions open management UI.
   Create/select named projects, insert/reorder/remove waypoints, preserve ownership.
-- No route preview until paid initial survey (3 emeralds per project, >=2 markers).
-  Worker physically surveys; free resurvey after edits, faster than initial survey.
+- No route preview until paid survey (3 emeralds per commissioned survey, >=2 markers).
+  Worker physically surveys; automatic local planning changes and refreshes are free.
+  Interrupted surveys may be retried free with unchanged settings.
   Preview client-rendered, showing width, route, grading, obstacles, supplies and cost.
 - Terrain-aware weighted A* between waypoints; prefer gentle grades/existing roads,
   avoid buildings, trees, cliffs and water; minimal/moderate/extensive grading.
@@ -68,7 +69,7 @@ for capabilities and avoid road-specific fields in generic job/project classes.
 
 ## Roadmap and verification
 1. Core systems and surveying: scaffold, lifecycle, registry persistence, markers,
-   paid survey/free resurvey, terrain-aware route, preview.
+   paid surveys/free interrupted retry, terrain-aware route, preview.
 2. Construction planning: styles, grading, costs, materials, tasks, obstructions.
 3. Employment and camps: interaction, roles/outfit, vanilla structures, inventories,
    assignment, relocation, dismissal.
@@ -185,3 +186,148 @@ tests in a disposable world before Subair deployment.
 ### Git setup — 2026-11-29
 - User accepted 0.1.3 in-game (reorder text fixed). Phase 1 surveying milestone accepted.
 - Track source, build configuration, regression tests, README and implementation plan; exclude caches, generated JARs, runtime logs and raw conversation transcript.
+
+### Phase 2 preview — 0.2.0 (2026-11-29)
+- Phase 1 baseline 909fff9 pushed by user; repository main tracks origin.
+- Added RoadStyle/RoadMaterial/GradingMode, deterministic seeded cross-sections
+  with diagonal connectors and deduplication, pure ConstructionPlanner and
+  ConstructionPlan tasks (CLEAR/CONVERT/REPLACE/CUT/FILL; expected/output block
+  IDs and supplied material). No world changes during planning.
+- Footpath 1–2, Country trail 2–3 (default), Country road 3–4, Town road 4–5.
+  Minimal follows local surface with max one-block lateral mismatch; moderate
+  grades one and extensive three blocks to the surveyed centerline. Surface
+  classification is conservative; protected/fluid/unloaded cells flagged,
+  marker columns reserved. Widths nominal on diagonals and turns.
+- Native construction planning menu, style and grading settings selectable
+  before survey, refresh/rebuild after survey without paying another survey fee.
+  Displays footprint, labor, difficulty, gross material needs, cut/fill, clear,
+  blocked/unloaded/marker counts, and example obstruction reasons.
+- Full-width color-coded particle preview; red for blocked/changed, orange cut,
+  blue fill, yellow reserved rod, distinct material colors. Live validation of
+  first expected task inputs and surface height. No ghost block rendering.
+- Server labor config in config/village-works.properties: base, units/emerald,
+  editable operation weights. Default 3 + ceil(labor/40).
+- RoadStore v2 persists settings and task snapshot, reads v1 projects with default
+  style/grade and preserved survey paid flag. Downgrading after v2 save requires
+  restoring a backup. Markers edits and new surveys invalidate old plan.
+- Core, PlanningTest (flat widths, deterministic palette, diagonal connectivity,
+  material counts, grading, blockers, marker reservations, persistence/v1 migration)
+  and native dialog codec tests passed. Compiled against cached Minecraft 26.2 and
+  Fabric API. Test JAR build/libs/village-works-0.2.0-phase2.jar; in-game acceptance
+  pending. Gradle build still unverified.
+- Remaining refinement: footprint-aware rerouting and steep centerline grading,
+  exact diagonal width/curved layout tuning, recovered materials credit, actual
+  block-state and protection revalidation when implementing physical construction,
+  including multi-block vegetation and falling blocks. No automatic bridges/
+  tunnels, no labor payment or road construction in this phase.
+
+### Phase 2 UX / forest feedback — 0.2.1
+- User likes the existing particle preview; keep it. User disliked the dense
+  native construction planning dialog.
+- Shared surveying/planning terrain sampler uses no-leaves heightmap, bounded
+  scan down to natural ground/fluid, ignores overhead canopy above two-block
+  final headroom. Flowers (excluding leaf blocks), grass, ferns, leaf litter,
+  petals, wildflowers and similar small plants are clearable, not obstructions.
+  Logs and solid leaves within actual headroom remain protected. Cutting checks
+  only the final desired clearance, and preview rechecks low obstructions.
+- Dedicated client PlanningScreen with Design and Estimate tabs, selected
+  style/grade controls, scrollable estimate/material/site notes, and footer
+  actions. Server-authoritative state via bounded PlanningPayload; older
+  server-only dialog fallback retained. Existing particle visuals unchanged.
+- All core, planning (canopy/vegetation/cut-clearance regression), and native
+  dialog codec tests passed; compiled/packaged 0.2.1. New UI still requires
+  in-game visual acceptance. Refresh saved estimates and resurvey old routes
+  as needed; save format unchanged from 0.2.0.
+
+### Phase 2 UX / instant test build — 0.2.2
+- User accepted the construction-planning UI. Applied the same dark/green
+  style to rod registration, project list, road details and survey picker.
+  Scrollable waypoint rows can be focused before insertion/removal; existing
+  reorder screen and native server-only fallback remain.
+- Interacting with an adult unemployed villager opens eligible roads owned
+  by the player in that dimension (no prior selected project required).
+  Player chooses a road, then explicitly confirms fee. Worker proximity,
+  eligibility, ownership and offer are revalidated server-side.
+- Development-only /vw testbuild (Creative operator, selected READY owner
+  road) opens confirmation tied to exact plan and token. Preflight regenerates
+  plan; refuses stale, blocked, unloaded, out-of-bounds or protected inputs,
+  missing rods, and >10k cells or tasks. Applies final block states derived
+  from the same planned task chain, no drops, cost, inventory changes or
+  completion state. Registered rods excluded. Block side effects suppressed.
+  /vw testundo restores latest session snapshot only if changed blocks still
+  match; this is not persistent undo or production construction. Use test
+  worlds and backups. No actual world mutation performed in development.
+- Core and planning tests passed; native dialog and new menu payload codec
+  round-trip passed. Compiled against 26.2, packaged
+  build/libs/village-works-0.2.2-phase2.jar. UI and actual test-build/undo
+  still require in-game verification.
+
+### Phase 2 corridor and grading refinement — 0.2.3
+- User confirmed instant testbuild works. Feedback: width changes should
+  shift around nearby trees without resurveying; extensive should not have an
+  artificial grading depth limit; longitudinal bumps, dips and low canopies
+  should be addressed with cut/fill before declaring obstruction.
+- ConstructionPlanner now searches a layered local corridor, considering
+  full-width slices and connected lanes at each surveyed station, sideways
+  offsets up to two cells, and candidate grades (local terrain, median profile,
+  original survey and extensive endpoint interpolation). Fixed endpoints and
+  all registered waypoint stations retained. Cost prioritizes avoiding
+  obstructions, then minimizes earthwork, side/heading changes and vertical
+  steps. Direct clear flat-profile fast path; cached bounded terrain sampling.
+- Moderate keeps one-block cut/fill allowance; Extensive removes fixed depth
+  cap (world bounds and total 250k task budget still apply). Final clearance
+  two blocks; no excavation below protected trunk/structure supports; leaves
+  above final clearance remain untouched. Genuine water/structure obstacles
+  and insufficient corridor space still produce incomplete estimate and
+  resurvey/waypoint guidance. This is a local optimizer, not a global route
+  search or bridge/tunnel generator.
+- Existing route remains the survey record; style/grade change or Refresh
+  regenerates construction snapshot without fee. Persisted footprint and
+  tasks retain v2 format; task-count reader increased for deep cuts/fills.
+- Tests pass: wider road avoids side tree, anchors maintained, deterministic
+  result, smooth fill/cut under canopy, grade beyond 3 blocks, trunks/water
+  remain protected; core and dialog/menu codec checks also pass. Compiled
+  and packaged 0.2.3; in-game confirmation still pending.
+
+### Phase 2 final width-aware survey — 0.2.4
+- User accepted 0.2.3 and requested selecting survey width so wider roads can
+  find a different alignment when the local corridor cannot fit them.
+- Villager interaction now flows road -> style/width -> confirmation, with
+  current style highlighted and current grading shown. Existing survey payment
+  rules remain. Choosing a style does not mutate the project until a buildable
+  route is found and the survey commissioned.
+- SurveyRoutePlanner preflights exact seeded footprint of ordinary route; if
+  not buildable, directional A* expands with width-aware cross-section, turning
+  and connector checks using the selected grading. Strict maximum-width
+  search first, then penalized clearance fallback for variable widths/local
+  adjustments. Full construction plan must be buildable before any fee or
+  configuration change. Registered waypoints remain anchors, physically
+  walkable centerline remains required. Bounded loaded-terrain search, not
+  guaranteed exhaustive; no bridge/tunnel generation.
+- Regression: narrow path through bottleneck vs wider road detour, deterministic
+  result, anchored ends, impossible width rejected. Core, planning and
+  dialog/road-menu codec checks passed. Compiled and packaged 0.2.4; awaiting
+  final in-game acceptance. Phase 2 scope complete for acceptance; outstanding
+  Phase 1/4 debt (chunk tickets, employment/AI, crash-safe payments) unchanged.
+
+### Phase 2 survey pricing refinement — 0.2.5
+- User revised pricing: each newly commissioned survey/resurvey costs 3 emeralds
+  (survival); local style/grade adjustment and estimate refresh remain free.
+  No charge when no buildable route is found; Creative exempt as before.
+- Free retry credit only for interrupted survey with unchanged waypoints and
+  style/grade, cleared on successful completion or edits. Fee quote uses
+  selected width, not just existing style. RoadStore v3 interprets the saved
+  flag as retry credit; v1/v2 legacy completed projects no longer have lifetime
+  free surveys, and active interrupted legacy surveys retain a retry.
+- Core, planning and codec tests passed; packaged 0.2.5. This replaces earlier
+  historical free-resurvey decisions. In-game acceptance pending.
+
+### Reverted 0.2.6 terrain blending
+- User determined the apparent embankment was pre-existing terrain, with holes
+  beside the road. Reverted the shoulder-based grading experiment and restored
+  0.2.5 planner/transition penalties. Leave surrounding holes for optional
+  manual player landscaping. Use the existing 0.2.5 Phase 2 JAR.
+
+### Phase 2 acceptance
+- User accepted restored 0.2.5 after in-game testing and requested commit/push.
+- Phase 2 complete; next milestone Phase 3 employment and camps.

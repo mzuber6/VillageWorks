@@ -18,6 +18,14 @@ public final class DialogTest {
         Dialog.DIRECT_CODEC.parse(JsonOps.INSTANCE,json).getOrThrow();
         var empty = SurveyDialogs.build("Village Works","No projects",List.of(),List.of());
         Dialog.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE,empty).getOrThrow();
-        System.out.println("Village Works dialog codec checks passed");
+        var payload=new RoadMenuPayload("survey","Choose road","Select a road",
+            List.of(new RoadMenuPayload.Row("Harbor Road","Survey: 3 emeralds","vw offersurvey test",false)),
+            List.of(new RoadMenuPayload.Row("Back","","vw list",false)));
+        var buffer=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),net.minecraft.core.RegistryAccess.EMPTY);
+        try {
+            RoadMenuPayload.CODEC.encode(buffer,payload);
+            if(!RoadMenuPayload.CODEC.decode(buffer).equals(payload))throw new AssertionError("Road menu packet round trip");
+        } finally {buffer.release();}
+        System.out.println("Village Works dialog and road-menu codec checks passed");
     }
 }

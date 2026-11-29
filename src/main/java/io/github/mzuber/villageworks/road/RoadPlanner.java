@@ -9,17 +9,23 @@ public final class RoadPlanner {
         public Surface { if (cost < 1) throw new IllegalArgumentException("cost"); }
     }
     @FunctionalInterface public interface Terrain { Surface sample(int x, int z); }
+    /** Non-negative extra cost, or -1 for an impassable full-width transition. */
+    @FunctionalInterface public interface Clearance { long cost(Point previous,Point from,Point to); }
     private record Cell(int x, int z) {}
-    private record Node(Cell cell, long g, long f, long deviation) {}
+    private record Step(Cell cell,int dx,int dz) {}
+    private record Node(Step step, long g, long f, long deviation) {}
 
     public Optional<List<Point>> plan(List<RoadMarker> markers, Terrain terrain) {
+        return plan(markers,terrain,null);
+    }
+    public Optional<List<Point>> plan(List<RoadMarker> markers, Terrain terrain,Clearance clearance) {
         if (markers.size() < 2) return Optional.empty();
         List<Point> result = new ArrayList<>();
         int[] budget = {32000};
         Terrain bounded = (x,z) -> budget[0]-- > 0 ? terrain.sample(x,z) : null;
         for (int i = 1; i < markers.size(); i++) {
             var a = markers.get(i-1); var b = markers.get(i);
-            var segment = segment(new Cell(a.x(), a.z()), new Cell(b.x(), b.z()), bounded);
+            var segment = segment(new Cell(a.x(), a.z()), new Cell(b.x(), b.z()), bounded,clearance);
             if (segment.isEmpty()) return Optional.empty();
             var points = segment.get();
             result.addAll(points.subList(result.isEmpty() ? 0 : 1, points.size()));
@@ -28,27 +34,28 @@ public final class RoadPlanner {
         return Optional.of(List.copyOf(result));
     }
 
-    private Optional<List<Point>> segment(Cell start, Cell goal, Terrain terrain) {
+    private Optional<List<Point>> segment(Cell start, Cell goal, Terrain terrain,Clearance clearance) {
         if (distance(start, goal) > 512) return Optional.empty();
         Map<Cell, Optional<Surface>> samples = new HashMap<>();
         java.util.function.Function<Cell, Surface> sample = c -> samples.computeIfAbsent(c,
             k -> Optional.ofNullable(terrain.sample(k.x, k.z))).orElse(null);
         if (sample.apply(start) == null || sample.apply(goal) == null) return Optional.empty();
         var queue = new PriorityQueue<Node>(Comparator.comparingLong(Node::f)
-                .thenComparingLong(Node::deviation).thenComparingLong(Node::g).thenComparingInt(n -> n.cell.x).thenComparingInt(n -> n.cell.z));
-        Map<Cell, Long> best = new HashMap<>();
-        Map<Cell, Long> deviations = new HashMap<>();
-        Map<Cell, Cell> parent = new HashMap<>();
-        best.put(start, 0L); deviations.put(start,0L); queue.add(new Node(start, 0, octile(start, goal), 0));
+                .thenComparingLong(Node::deviation).thenComparingLong(Node::g).thenComparingInt(n -> n.step.cell.x).thenComparingInt(n -> n.step.cell.z).thenComparingInt(n->n.step.dx).thenComparingInt(n->n.step.dz));
+        Map<Step, Long> best = new HashMap<>();
+        Map<Step, Long> deviations = new HashMap<>();
+        Map<Step, Step> parent = new HashMap<>();
+        var root=new Step(start,0,0);
+        best.put(root,0L);deviations.put(root,0L);queue.add(new Node(root,0,octile(start,goal),0));
         int[][] directions = {{1,0},{0,1},{-1,0},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
         int visits = 0;
-        while (!queue.isEmpty() && visits++ < 16000) {
-            var node = queue.remove(); var c = node.cell;
-            if (node.g != best.get(c) || node.deviation != deviations.get(c)) continue;
+        while (!queue.isEmpty() && visits++ < (clearance==null?16000:48000)) {
+            var node=queue.remove();var step=node.step;var c=step.cell;
+            if(node.g!=best.get(step)||node.deviation!=deviations.get(step))continue;
             if (c.equals(goal)) {
                 var path = new ArrayList<Point>();
-                for (Cell p = c; p != null; p = parent.get(p))
-                    path.add(new Point(p.x, sample.apply(p).y, p.z));
+                for(Step p=step;p!=null;p=parent.get(p))
+                    path.add(new Point(p.cell.x,sample.apply(p.cell).y,p.cell.z));
                 Collections.reverse(path); return Optional.of(path);
             }
             for (var d : directions) {
@@ -65,14 +72,22 @@ public final class RoadPlanner {
                     var origin = sample.apply(c);
                     if (!compatible(sideA, origin, s) || !compatible(sideB, origin, s)) continue;
                 }
-                long g = node.g + s.cost * (diagonal ? 141L : 100L) + grade*50L;
+                long extra=0;
+                if(clearance!=null){
+                    var prior=parent.get(step);
+                    Point previous=prior==null?null:new Point(prior.cell.x,sample.apply(prior.cell).y,prior.cell.z);
+                    extra=clearance.cost(previous,new Point(c.x,sample.apply(c).y,c.z),new Point(next.x,s.y,next.z));
+                    if(extra<0)continue;
+                }
+                long g = node.g + s.cost * (diagonal ? 141L : 100L) + grade*50L+extra;
+                var nextStep=new Step(next,clearance==null?0:d[0],clearance==null?0:d[1]);
                 // Among equal-cost routes, prefer a balanced staircase along the direct line.
                 long deviation = node.deviation + Math.abs(((long)next.x-start.x)*((long)goal.z-start.z)
                     - ((long)next.z-start.z)*((long)goal.x-start.x));
-                long previous = best.getOrDefault(next, Long.MAX_VALUE);
-                if (g > previous || (g == previous && deviation >= deviations.getOrDefault(next, Long.MAX_VALUE))) continue;
-                best.put(next,g); deviations.put(next,deviation); parent.put(next,c);
-                queue.add(new Node(next,g,g+octile(next,goal),deviation));
+                long previous = best.getOrDefault(nextStep, Long.MAX_VALUE);
+                if (g > previous || (g == previous && deviation >= deviations.getOrDefault(nextStep, Long.MAX_VALUE))) continue;
+                best.put(nextStep,g); deviations.put(nextStep,deviation); parent.put(nextStep,step);
+                queue.add(new Node(nextStep,g,g+octile(next,goal),deviation));
             }
         }
         return Optional.empty();

@@ -10,6 +10,8 @@ import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 public final class VillageWorks implements ModInitializer {
     @Override public void onInitialize() {
         net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(WaypointPayload.TYPE,WaypointPayload.CODEC);
+        net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(PlanningPayload.TYPE,PlanningPayload.CODEC);
+        net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(RoadMenuPayload.TYPE,RoadMenuPayload.CODEC);
         var surveys = new SurveyService();
         ServerLifecycleEvents.SERVER_STARTED.register(surveys::load);
         ServerLifecycleEvents.SERVER_STOPPING.register(surveys::stop);

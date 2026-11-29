@@ -8,7 +8,7 @@ public abstract class AbstractProject {
     private final UUID owner;
     private final String name;
     private ProjectStatus status = ProjectStatus.PLANNING;
-    private boolean surveyPaid;
+    private boolean surveyRetry;
 
     protected AbstractProject(UUID id, UUID owner, String name) {
         this.id = Objects.requireNonNull(id);
@@ -21,33 +21,36 @@ public abstract class AbstractProject {
     public final UUID owner() { return owner; }
     public final String name() { return name; }
     public final ProjectStatus status() { return status; }
-    public final boolean surveyPaid() { return surveyPaid; }
-    public final int surveyFee() { return surveyPaid ? 0 : 3; }
+    public final boolean hasSurveyRetry() { return surveyRetry; }
+    public final int surveyFee() { return surveyRetry ? 0 : 3; }
 
-    protected final void restoreLifecycle(ProjectStatus status, boolean paid) {
+    protected final void restoreLifecycle(ProjectStatus status, boolean retry) {
         this.status = Objects.requireNonNull(status);
-        this.surveyPaid = paid;
+        this.surveyRetry = retry;
     }
     protected abstract boolean canSurvey();
     protected final void requireEditable() {
         if (status != ProjectStatus.PLANNING && status != ProjectStatus.READY)
             throw new IllegalStateException("Project is not editable: " + status);
     }
+    protected final void clearSurveyRetry() { surveyRetry = false; }
     protected final void invalidateSurvey() {
         requireEditable();
         status = ProjectStatus.PLANNING;
+        clearSurveyRetry();
     }
 
     // Caller must validate authorization and atomically collect the quoted fee.
     public final void beginSurvey() {
         requireEditable();
         if (!canSurvey()) throw new IllegalStateException("Insufficient survey inputs");
-        surveyPaid = true;
+        surveyRetry = true;
         status = ProjectStatus.SURVEYING;
     }
     public final void finishSurvey(boolean valid) {
         requireStatus(ProjectStatus.SURVEYING);
         status = valid ? ProjectStatus.READY : ProjectStatus.PLANNING;
+        if(valid) clearSurveyRetry();
     }
     public final void startConstruction() {
         requireStatus(ProjectStatus.READY);

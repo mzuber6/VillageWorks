@@ -1,0 +1,177 @@
+package io.github.mzuber.villageworks;
+
+import io.github.mzuber.villageworks.core.*;
+import io.github.mzuber.villageworks.road.*;
+import static io.github.mzuber.villageworks.road.ConstructionPlanner.*;
+import static io.github.mzuber.villageworks.road.ConstructionPlan.*;
+import java.util.*;
+import java.nio.file.*;
+import java.io.*;
+
+public final class PlanningTest {
+    private static final UUID SEED=new UUID(42,73);
+    private static final List<RoadPlanner.Point> ROUTE=java.util.stream.IntStream.range(0,30).mapToObj(i->new RoadPlanner.Point(i,64,0)).toList();
+    private static final Block AIR=new Block("minecraft:air",BlockKind.AIR);
+    private static final Block DIRT=new Block("minecraft:dirt",BlockKind.NATURAL);
+    private static Terrain terrain(java.util.function.IntUnaryOperator height) {
+        return new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(height.applyAsInt(z));}
+            public Block block(int x,int y,int z){return y<height.applyAsInt(z)?DIRT:AIR;}
+        };
+    }
+    private static void check(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args)throws Exception {
+        var planner=new ConstructionPlanner();
+        var flat=terrain(z->64);
+        var foot=planner.plan(SEED,ROUTE,List.of(),RoadStyle.FOOTPATH,GradingMode.MINIMAL,flat);
+        var town=planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,flat);
+        check(foot.equals(planner.plan(SEED,ROUTE,List.of(),RoadStyle.FOOTPATH,GradingMode.MINIMAL,flat)));
+        check(foot.cells().size()>=30&&foot.cells().size()<=60);
+        check(town.cells().size()>=120&&town.cells().size()<=150);
+        check(town.cells().stream().map(c->c.x()+":"+c.z()).distinct().count()==town.cells().size());
+        check(town.materials().values().stream().mapToInt(Integer::intValue).sum()==town.cells().size());
+        check(town.labor()==town.cells().size()&&town.fee(3,40)==3+(town.labor()+39)/40);
+        check(foot.operations(Kind.CONVERT)>0);
+        var diagonal=java.util.stream.IntStream.range(0,20).mapToObj(i->new RoadPlanner.Point(i,64,i)).toList();
+        var diagonalPlan=planner.plan(SEED,diagonal,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.MINIMAL,flat);
+        var coordinates=new HashSet<String>();
+        for(var c:diagonalPlan.cells())coordinates.add(c.x()+":"+c.z());
+        var queue=new ArrayDeque<RoadPlanner.Point>();queue.add(diagonal.getFirst());coordinates.remove("0:0");
+        while(!queue.isEmpty()){
+            var p=queue.remove();
+            for(int[] d:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
+                int x=p.x()+d[0],z=p.z()+d[1];
+                if(coordinates.remove(x+":"+z))queue.add(new RoadPlanner.Point(x,64,z));
+            }
+        }
+        check(coordinates.isEmpty());
+        var slope=terrain(z->64+Integer.signum(z));
+        var moderate=planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MODERATE,slope);
+        check(moderate.buildable()&&moderate.operations(Kind.CUT)>0&&moderate.operations(Kind.FILL)>0);
+        var cliff=terrain(z->64+3*Integer.signum(z));
+        check(!planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MODERATE,cliff).buildable());
+        check(planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.EXTENSIVE,cliff).buildable());
+        var canopy=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<64)return DIRT;
+                if(y==66)return new Block("minecraft:oak_leaves",BlockKind.PROTECTED);
+                if(y==64)return new Block("minecraft:leaf_litter",BlockKind.VEGETATION);
+                if(y==65&&x==10)return new Block("minecraft:oak_leaves",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        var forest=planner.plan(SEED,ROUTE,List.of(),RoadStyle.FOOTPATH,GradingMode.MINIMAL,canopy);
+        check(forest.cells().stream().filter(c->c.x()!=10).allMatch(c->c.status()==Status.READY));
+        check(forest.cells().stream().filter(c->c.x()==10).allMatch(c->c.status()==Status.BLOCKED));
+        check(forest.operations(Kind.CLEAR)>0);
+        // Cutting a block needs headroom only at the intended final grade.
+        var cutCanopy=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(65);}
+            public Block block(int x,int y,int z){return y<65?DIRT:y==66?new Block("minecraft:oak_leaves",BlockKind.PROTECTED):AIR;}
+        };
+        check(planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MODERATE,cutCanopy).buildable());
+        var blocked=new Terrain(){
+            public OptionalInt height(int x,int z){return x==4?OptionalInt.empty():OptionalInt.of(64);}
+            public Block block(int x,int y,int z){return x==10&&y==64?new Block("minecraft:oak_log",BlockKind.PROTECTED):y<64?DIRT:AIR;}
+        };
+        var problem=planner.plan(SEED,ROUTE,List.of(),RoadStyle.COUNTRY_ROAD,GradingMode.MODERATE,blocked);
+        check(!problem.buildable()&&problem.count(Status.BLOCKED)>0&&problem.count(Status.UNLOADED)>0);
+        check(problem.cells().stream().filter(c->c.status()!=Status.READY).allMatch(c->c.tasks().isEmpty()));
+        // A tree beside the surveyed centerline must be dodged without moving anchors.
+        var sideTree=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<64)return DIRT;
+                if(x>=13&&x<=16&&z==2&&y<=68)return new Block("minecraft:oak_log",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        var shifted=planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,sideTree);
+        check(shifted.buildable());
+        check(shifted.cells().stream().noneMatch(c->c.x()>=13&&c.x()<=16&&c.z()==2));
+        check(shifted.cells().stream().anyMatch(c->c.x()==0&&c.z()==0)&&shifted.cells().stream().anyMatch(c->c.x()==29&&c.z()==0));
+        check(shifted.equals(planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,sideTree)));
+        // Survey followed a one-block dip and mound; grading should flatten the profile.
+        var uneven=java.util.stream.IntStream.range(0,30).mapToObj(i->new RoadPlanner.Point(i,i==10?63:i==18?65:64,0)).toList();
+        var bumps=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(x==10?63:x==18?65:64);}
+            public Block block(int x,int y,int z){
+                int h=x==10?63:x==18?65:64;
+                if(y<h)return DIRT;
+                if(x==18&&y==66)return new Block("minecraft:oak_leaves",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        var smooth=planner.plan(SEED,uneven,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.MODERATE,bumps);
+        check(smooth.buildable()&&smooth.operations(Kind.CUT)>0&&smooth.operations(Kind.FILL)>0);
+        check(smooth.cells().stream().allMatch(c->c.y()==64));
+        // Extensive has no artificial three-block depth ceiling.
+        var deep=terrain(z->64+6*Integer.signum(z));
+        check(planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.EXTENSIVE,deep).buildable());
+        // A real water barrier is still blocked; extensive must not invent a bridge.
+        var water=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){return y==63&&x==15?new Block("minecraft:water",BlockKind.FLUID):y<64?DIRT:AIR;}
+        };
+        check(!planner.plan(SEED,ROUTE,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.EXTENSIVE,water).buildable());
+        var trunks=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){return y<64?DIRT:x==15&&y<69?new Block("minecraft:oak_log",BlockKind.PROTECTED):AIR;}
+        };
+        check(!planner.plan(SEED,ROUTE,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.EXTENSIVE,trunks).buildable());
+        var bottleneck=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<64)return DIRT;
+                if(x>=10&&x<=20&&(z==-2||z==2)&&y<68)return new Block("minecraft:oak_log",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        var ends=List.of(new RoadMarker("overworld",0,64,0),new RoadMarker("overworld",30,64,0));
+        RoadPlanner.Terrain walkable=(x,z)->bottleneck.block(x,64,z).kind()==BlockKind.PROTECTED?null:new RoadPlanner.Surface(64,1);
+        var survey=new SurveyRoutePlanner();
+        var narrow=survey.plan(SEED,ends,RoadStyle.FOOTPATH,GradingMode.MINIMAL,walkable,bottleneck).orElseThrow();
+        var wide=survey.plan(SEED,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,walkable,bottleneck).orElseThrow();
+        check(narrow.plan().buildable()&&wide.plan().buildable());
+        check(!narrow.route().equals(wide.route()));
+        check(wide.route().stream().anyMatch(p->Math.abs(p.z())>=4));
+        check(wide.route().getFirst().x()==0&&wide.route().getLast().x()==30);
+        check(wide.equals(survey.plan(SEED,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,walkable,bottleneck).orElseThrow()));
+        var narrowOnly=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){return y<64?DIRT:Math.abs(z)>=2&&y<68?new Block("minecraft:oak_log",BlockKind.PROTECTED):AIR;}
+        };
+        RoadPlanner.Terrain narrowWalk=(x,z)->Math.abs(z)>=2?null:new RoadPlanner.Surface(64,1);
+        check(survey.plan(SEED,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,narrowWalk,narrowOnly).isEmpty());
+        var marker=new RoadMarker("overworld",0,64,0);
+        var marker2=new RoadMarker("overworld",29,64,0);
+        var road=new RoadProject(SEED,UUID.randomUUID(),"Test");
+        road.insertMarker(1,marker);road.insertMarker(2,marker2);
+        road.configure(RoadStyle.TOWN_ROAD,GradingMode.MODERATE);
+        road.beginSurvey();road.publishSurvey(ROUTE);
+        var plan=planner.plan(SEED,ROUTE,road.markers(),road.style(),road.grading(),flat);
+        check(plan.count(Status.MARKER)==2);
+        road.setConstructionPlan(plan);
+        var registry=new ProjectRegistry();registry.register(road);
+        var dir=Files.createTempDirectory("vw-phase2");
+        var file=dir.resolve("roads.dat");var store=new RoadStore(file);
+        try{
+            store.save(registry);
+            var loaded=(RoadProject)store.load().find(SEED).orElseThrow();
+            check(loaded.style()==RoadStyle.TOWN_ROAD&&loaded.grading()==GradingMode.MODERATE&&loaded.constructionPlan().orElseThrow().equals(plan));
+            loaded.configure(RoadStyle.FOOTPATH,GradingMode.MINIMAL);
+            check(loaded.constructionPlan().isEmpty()&&loaded.status()==ProjectStatus.READY&&loaded.surveyFee()==3);
+            // Original Phase 1 file layout, including paid survey and route.
+            try(var out=new DataOutputStream(Files.newOutputStream(file))){
+                out.writeInt(1);out.writeInt(1);out.writeUTF(SEED.toString());out.writeUTF(road.owner().toString());
+                out.writeUTF("Legacy");out.writeUTF("READY");out.writeBoolean(true);out.writeInt(2);
+                for(var m:road.markers()){out.writeUTF(m.dimension());out.writeInt(m.x());out.writeInt(m.y());out.writeInt(m.z());}
+                out.writeInt(ROUTE.size());for(var p:ROUTE){out.writeInt(p.x());out.writeInt(p.y());out.writeInt(p.z());}
+            }
+            var legacy=(RoadProject)store.load().find(SEED).orElseThrow();
+            check(legacy.style()==RoadStyle.COUNTRY_TRAIL&&legacy.grading()==GradingMode.MINIMAL&&legacy.surveyFee()==3&&legacy.route().equals(ROUTE));
+        }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}
+        System.out.println("Village Works construction planning checks passed");
+    }
+}
