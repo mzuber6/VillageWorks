@@ -331,3 +331,149 @@ tests in a disposable world before Subair deployment.
 ### Phase 2 acceptance
 - User accepted restored 0.2.5 after in-game testing and requested commit/push.
 - Phase 2 complete; next milestone Phase 3 employment and camps.
+
+### Phase 3 checkpoint — 0.3.0 employment and camps preview
+- Preserve accepted 0.2.5 planning/terrain behavior. Phase 3 extends the existing
+  survey flow rather than replacing the route or grading algorithm.
+- Generic worker role, worker/camp records, employment registry and versioned
+  atomic employment snapshot separate from roads. Persistent ownership, worker
+  UUID, original villager XP, camp/tent slot, queued assignments, death flag,
+  optional location and automatic relocation preference. Custom roadworker
+  profession and original villager/zombie-villager outfit overlays; both sides
+  now require the mod. First commission establishes employment; direct hire for
+  an already surveyed buildable road also supported. Shared camp recruitment
+  configurable (default 5), survey charge remains separate, Creative exempt.
+- Camp layout uses vanilla A-frame wool/fence tents with one bed per worker,
+  shared campfire, separate supply/recovery chests and management rod. Search
+  flat, clear loaded ground 6–24 blocks around first waypoint; pending camp
+  when no safe site exists. Manual placement/relocation via new upright rod
+  with confirmation. Maximum eight tent slots in preview. Road columns
+  protected from camp placement; adjacent chests rejected to prevent merges.
+- Dedicated camp and worker management dialogs, labels, camp registry command,
+  assignment and unassignment, supply counts, relocation preference, dismissal
+  confirmation. Relocation validates destination and copies both inventories;
+  dismantling removes only matching recorded equipment, retains manually
+  placed rods, and returns supplies on final dismissal. Loaded living workers
+  attempt idle navigation and claim their own bed; death persists in registry.
+- Remaining after first preview: actual in-game testing of custom profession,
+  camp block entities, bed behavior, relocation/dismissal/restart and multiplayer
+  ownership. No runtime acceptance yet. Automatic relocation execution,
+  day/night work AI, controlled chunk tickets, shovel animation, construction
+  and labor/material consumption remain Phase 4; multiworker execution Phase 5.
+  World/inventory/entity/registry crash-atomic consistency is still outstanding.
+- Build/test instructions in README. Do not commit/push until user accepts
+  Phase 3; keep testing iterations incremental.
+
+### Phase 3 refinement — 0.3.1
+- User requested the campfire replace the lightning rod as the camp management
+  point; road markers remain lightning rods. Camp labels and relocation now
+  use campfires. Automatically generated legacy rods are removed on load
+  when the camp is intact, without moving equipment or inventories. Old
+  manually placed rods are left alone.
+- Added persistent per-worker tent offsets/elevation/orientation (employment
+  format v2 reads v1 legacy slots). The terrain search prefers nearby tents
+  facing the campfire, then searches all four rotations and offsets in a
+  bounded 4–10 block ring (up to 3 blocks of elevation difference). Requires
+  solid ground, clear tent and entrance columns, no overlap with camp
+  equipment or other tent footprints and no reserved road columns.
+  Existing tents are not moved when recruiting. Relocation finds fresh
+  positions for all assigned tents before transferring chests.
+- Bed facing and home coordinates, fence orientation, and dismantling use
+  the recorded tent placement. Eight-worker limit unchanged. No grading
+  or destruction of terrain for camps. In-game layout acceptance pending.
+
+### Phase 3 refinement — 0.3.2
+- User accepted 0.3.1 test checklist. Requested focused chest labels,
+  physical worker-driven camp setup/relocation and no arbitrary 64-block survey
+  proximity requirement.
+- Packet-only Supply chest / Recovered materials chest labels appear for the
+  chest looked at within 8 blocks; campfire and road names unchanged.
+- New hire walks to campsite before placing their tent/equipment. Whole camp
+  relocation waits for living workers to gather at old campfire, clears home
+  memories, packs recorded tents and shared inventory, walks to new campfire,
+  validates placement and rebuilds. No villager teleport. Worker menu adds
+  Transfer to another camp, preserving job assignments; if source remains
+  occupied only that worker's tent moves. Last worker transfers shared cargo,
+  with destination chest capacity checked before packing and on arrival.
+- Saved employment format v3 reads v1/v2, adds persistent CampJourney order,
+  per-worker last known travel location, and registry-aware NBT cargo snapshot.
+  Journals movement approximately every 10 seconds, packed inventory separately
+  from chest world blocks; normal restart resumes. Crash-atomic world/registry
+  writes remain a known limitation. Destination obstruction or capacity
+  shortfall pauses rather than overwrites or discards items; all-dead transit
+  recovery remains open.
+- Removed 64-block first-marker restriction. Worker navigation uses bounded
+  distance legs with short-lived custom travel tickets (80 tick expiry,
+  radius 2, max 16 centers per update); no whole-route force loading. On
+  remote hire for a previously surveyed road, defer campsite selection or
+  tent placement until arrival. Initial surveys still require loaded markers
+  and traversable loaded route for preflight; no arbitrary worker-to-road
+  distance limit. Actual construction scheduling/chunk tickets remain Phase 4.
+- In-game test cases: focus each chest; hire at distance; watch pack/walk/
+  deploy for whole camp; move one worker out of two to another camp;
+  restart mid-transit and compare inventories; test obstructed destination
+  and full destination chest; survey from >64 blocks away on loaded terrain.
+  Do not commit/push until latest changes accepted.
+
+### Phase 3 refinement — 0.3.3
+- User observed that commissioning a new road survey with an already employed
+  worker retained the old camp (job assignment and campsite were separate).
+  Explicit confirmation now offers Survey from current camp / Relocate &
+  survey for a different road. Relocation preflights a new campsite near its
+  first waypoint, excluding planned road footprint, or joins the target
+  road's existing intact camp. No extra relocation fee. Existing road survey
+  preflight loaded-terrain restriction still applies.
+- New destination camp is created in the registry with no placed site until
+  arrival. Existing persistent CampJourney transfers just the selected
+  worker; shared old equipment/inventory moves only when last worker leaves.
+  New destination constructs its own shared depot even for partial transfer,
+  with empty supply chests; if moving last worker it receives carried cargo.
+  Survey job waits on travelling(worker) before beginning its route. A
+  normal restart retains journey, but survey itself uses existing interrupted
+  survey recovery/free retry behavior. Save format remains v3.
+- User also reported villagers stuck trying to cross water. Ordinary vanilla
+  dry paths are preferred; bounded water-surface search uses loaded terrain,
+  avoids lava/collisions/steep banks, and prefers dry cells. Physical velocity
+  steering at each tick advances through water and climbs accessible banks;
+  never teleports or constructs bridges. Long trips still use temporary travel
+  tickets and bounded legs. Regression checks cover water crossing, steep
+  bank exclusion, and dry-route fallback. Actual swimming and shore exit
+  require in-game tuning/verification.
+- Test with two workers at same camp: choose relocate & survey on a distant
+  road, ensure exactly one tent leaves and new camp setup precedes survey.
+  Also test retaining camp, existing target camp, last-worker cargo, swimming
+  across a channel with walkable bank. Do not commit/push until acceptance.
+
+### Phase 3 refinement — 0.3.4
+- User observed 0.3.3 worker visually walking on water and requested placing,
+  rowing and recovering a boat instead. Reuse the bounded water-surface
+  route for travel, but replace the open-water velocity steering of the
+  villager with a real vanilla oak boat and villager passenger. Launch only
+  in loaded water with hull clearance close to the worker; drive the boat
+  with normal physics and visible paddles; keep the same boat across
+  successive bounded travel legs and dismount/recover near a usable bank.
+  Land navigation remains preferred. Only the immediate shore exit may use
+  short foot movement/jump assistance. No teleportation or bridge generation.
+- Tag the boat with its worker UUID, prevent normal player use and survival
+  destruction/duplicate loot, clean up only tagged abandoned boats after a
+  grace period and recover on dismissal/death. Vanilla vehicle/passenger
+  persistence handles ordinary restart; resume travel from existing boat.
+  Survey/camp arrival now requires worker off boat and out of water.
+- Added water-route landing regression checks (accessible bank vs blocked
+  landing). In-game hull clearance, rowing visuals, dismount and restart
+  behavior still require validation. Tight channels may be impassable.
+  Test with an open channel and walkable banks, camp moves and survey travel;
+  verify no leftover boat or repeated boat spawn. Save format unchanged.
+
+### Phase 3 acceptance
+- User accepted 0.3.4 after testing and agreed to move on. Phase 3 is complete
+  for the planned gameplay scope: permanent employment, shared camps,
+  recruitment/dismissal, assignments, relocation and worker transfers,
+  labels, long-distance travel and boat crossings.
+- All five automated test suites passed. Carry forward documented limitations:
+  crash-atomic world/inventory/registry transactions, all-dead transit recovery,
+  difficult navigation/blocked destinations, and multiplayer/load testing.
+- Next milestone Phase 4: physical construction, labor and supply consumption,
+  material recovery, work sections and schedules, progress/pause/resume,
+  automatic camp relocation and bounded construction chunk tickets.
+- Phase 3 changes remain uncommitted pending the user's commit/push instruction.

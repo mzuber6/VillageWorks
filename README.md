@@ -3,6 +3,89 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 3 — employment and camps preview (0.3.4)
+
+Replace the old jar with `build/libs/village-works-0.3.4-phase3-preview.jar`
+on both client and server. Back up your test world first. The custom roadworker
+profession and outfit require the mod on both sides.
+
+1. Survey a road using an unemployed adult villager as before. The first
+   commission costs 3 emeralds and establishes employment without an extra
+   recruitment fee. Alternatively, choose **Hire for surveyed road** on an
+   unemployed villager to hire for a buildable existing survey.
+2. The worker should change outfit, walk to the campsite near the first
+   waypoint, and set up their camp on arrival if safe terrain is available. Use `/vw camps` to find it.
+   If no site fits, select the pending camp, choose **Place camp**, place a
+   fresh unregistered campfire on suitable ground, right-click
+   it and confirm. Leave space around the campfire for tents and chests.
+3. Right-click the campfire or worker to inspect assignments, supplies and
+   management options. Aim at either camp chest to see its label. Put some items in both camp chests. Assign another
+   surveyed road and inspect the queue; unassign it again. No actual road
+   construction or labor payment occurs in this preview.
+4. Hire another unemployed adult for the same road: recruitment costs 5
+   emeralds by default in Survival (Creative exempt), and a new tent should
+   appear after that worker reaches camp if there is space in any of four orientations, including nearby
+   flat ground at a different elevation. A survey commissioned by a new additional worker
+   costs the survey fee plus recruitment. The server configuration setting
+   `employment.additionalWorkerFee` controls recruitment.
+5. Select **Relocate camp**, place a new unregistered campfire on suitable ground
+   in the same dimension, right-click it, and confirm. The camp remains
+   intact until its living workers reach the old fire. They then pack the
+   tents and shared equipment, walk to the new fire and rebuild. Verify both
+   chest inventories at the destination. Restart while traveling to test the
+   persistent order. The player-placed new fire becomes camp equipment.
+   To move just one worker, use **Transfer to another camp** in their menu.
+   With other workers remaining, only the departing worker's tent moves;
+   the shared chests remain. If they are the last worker, both chest
+   inventories move, with destination capacity checked before packing.
+   Stand back and watch workers travel without teleporting.
+6. Restart the world and verify employment, camp location, queues and chest
+   contents persist. Dismiss one worker, then the last worker, confirming each
+   action. Only matching recorded camp equipment should be removed; final
+   dismissal returns chest supplies to the player. Test on a disposable world.
+
+**New in 0.3.3:** For an employed worker surveying a different road, choose
+**Survey from current camp** or **Relocate & survey** on the final confirmation.
+Relocate creates a safe new campsite near the target road or joins its
+existing camp. Only the selected worker moves; coworkers and shared supplies
+stay behind. If the departing worker is the last member, shared equipment
+and supplies travel too. Survey starts after the camp journey completes.
+The normal survey fee still applies, with no additional relocation cost.
+Try a worker on one shore and a road/camp on the opposite shore of a water
+gap: ordinary land paths are preferred; a bounded water-surface fallback
+launches a reusable vanilla oak boat when needed. The worker rides and rows
+it across, then dismounts and recovers it at a reachable bank. No bridges or
+water-crossing road surfaces are added; deep/steep/blocked banks may still
+require a usable route. The boat needs room to launch and float; a narrow or
+obstructed channel may pause travel. Boats are reusable worker equipment,
+not free player items. Test that no boat remains after landing.
+
+The 0.3.1 employment preview passed the user's in-game checklist;
+The user accepted the 0.3.4 Phase 3 gameplay build. Camp members attempt to idle near and claim their own bed
+in loaded chunks. Automatic relocation preference is saved, but automatic
+worksite relocation, working schedules, construction chunk tickets, shovel animations,
+construction materials consumption and labor payment are Phase 4 work.
+Multiworker construction is Phase 5. Camp placement requires flat clear terrain;
+a damaged or changed depot must be repaired before moving/dismantling it.
+Existing 0.3.0 camps retain their chests and tents; generated camp rods are
+removed when loaded, and the campfire becomes the interaction point.
+Employment save format v3 reads v1/v2; do not downgrade after saving.
+The 64-block survey-worker restriction is removed. Workers navigate in bounded
+legs; short-lived travel tickets follow active workers (up to 16 ticket centers
+per update, expire after 80 ticks). Survey planning still requires loaded
+same-dimension markers and route terrain for preflight; existing surveyed
+roads can be assigned/hired at any distance within the same dimension.
+Road construction is still Phase 4. Travel is not guaranteed across impassable
+terrain, and an obstructed arrival waits until the destination is clear.
+A packed camp's chest contents are persisted in the transit order. All living
+workers must reach the pickup/drop-off point before a group move proceeds.
+Previously unloaded workers with no recorded position may need to be loaded once.
+A journey interrupted by loss of all its living participants currently needs
+recovery; do not use this preview on a production world.
+Employment records are stored in `villageworks/employment.dat` separately
+from road records. Cross-save crash consistency of world edits, inventories,
+payments and registry updates is not yet guaranteed.
+
 ## Phase 2 — construction planning test build (0.2.5)
 
 Replace your previous Village Works jar with `build/libs/village-works-0.2.5-phase2.jar` on client and

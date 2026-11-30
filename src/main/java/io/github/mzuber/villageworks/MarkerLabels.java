@@ -21,7 +21,7 @@ final class MarkerLabels {
     private record Label(int entityId,String text) {}
     private record Viewer(ServerPlayer player,String dimension,Map<RoadMarker,Label> labels) {}
     private final Map<UUID,Viewer> viewers=new HashMap<>();
-    void update(MinecraftServer server,ProjectRegistry registry) {
+    void update(MinecraftServer server,ProjectRegistry registry,Map<RoadMarker,String> campLabels) {
         viewers.keySet().removeIf(id->server.getPlayerList().getPlayer(id)==null);
         for(var p:server.getPlayerList().getPlayers()) {
             String dim=p.level().dimension().identifier().toString();
@@ -40,6 +40,15 @@ final class MarkerLabels {
                     if(p.level().hasChunkAt(pos)&&p.level().getBlockState(pos).getBlock() instanceof LightningRodBlock)
                         wanted.put(m,road.name()+" - "+(i+1));
                 }
+            }
+            for(var entry:campLabels.entrySet()){
+                var m=entry.getKey();var pos=new BlockPos(m.x(),m.y(),m.z());
+                if(m.dimension().equals(dim)&&p.distanceToSqr(m.x()+.5,m.y()+.5,m.z()+.5)<=32*32&&p.level().hasChunkAt(pos)&&
+                    (p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.CampfireBlock ||
+                     (p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.ChestBlock &&
+                     p.distanceToSqr(m.x()+.5,m.y()+.5,m.z()+.5)<=8*8 &&
+                     p.pick(8,1,false) instanceof net.minecraft.world.phys.BlockHitResult hit&&hit.getBlockPos().equals(pos))))
+                    wanted.put(m,entry.getValue());
             }
             var current=viewer.labels;
             for(var m:List.copyOf(current.keySet())) {
