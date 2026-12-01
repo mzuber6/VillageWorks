@@ -147,6 +147,26 @@ public final class PlanningTest {
         check(wide.route().stream().anyMatch(p->Math.abs(p.z())>=4));
         check(wide.route().getFirst().x()==0&&wide.route().getLast().x()==30);
         check(wide.equals(survey.plan(SEED,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,walkable,bottleneck).orElseThrow()));
+        // The center is walkable but the full footprint would trench under side canopies.
+        var sideCanopy=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<64)return DIRT;
+                if(y==65&&x>=10&&x<=20&&z!=0&&Math.abs(z)<=4)
+                    return new Block("minecraft:oak_leaves",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        RoadPlanner.Terrain canopyWalk=(x,z)->sideCanopy.block(x,65,z).kind()==BlockKind.PROTECTED
+            ?null:new RoadPlanner.Surface(64,1);
+        var directCanopy=planner.plan(SEED,new RoadPlanner().plan(ends,canopyWalk).orElseThrow(),
+            ends,RoadStyle.COUNTRY_TRAIL,GradingMode.MODERATE,sideCanopy);
+        check(directCanopy.buildable()&&directCanopy.operations(Kind.CUT)>0);
+        var detour=survey.plan(SEED,ends,RoadStyle.COUNTRY_TRAIL,GradingMode.MODERATE,canopyWalk,sideCanopy).orElseThrow();
+        check(detour.plan().operations(Kind.CUT)==0);
+        check(detour.route().stream().anyMatch(point->Math.abs(point.z())>4));
+        check(RoadPlanner.length(detour.route())<42);
+        checkTreeClearing();
         var narrowOnly=new Terrain(){
             public OptionalInt height(int x,int z){return OptionalInt.of(64);}
             public Block block(int x,int y,int z){return y<64?DIRT:Math.abs(z)>=2&&y<68?new Block("minecraft:oak_log",BlockKind.PROTECTED):AIR;}
@@ -182,5 +202,38 @@ public final class PlanningTest {
             check(legacy.style()==RoadStyle.COUNTRY_TRAIL&&legacy.grading()==GradingMode.MINIMAL&&legacy.surveyFee()==3&&legacy.route().equals(ROUTE));
         }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}
         System.out.println("Village Works construction planning checks passed");
+    }
+
+    private static void checkTreeClearing(){
+        var treePlanner=new TreePlanner();
+        var terrain=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<64)return DIRT;
+                if(x==0&&z==2&&y<=66)return new Block("minecraft:oak_log",BlockKind.PROTECTED);
+                if(x==0&&(z==2&&y==67||z==0&&y==65))return new Block("minecraft:oak_leaves",BlockKind.PROTECTED);
+                return AIR;
+            }
+            public boolean naturalLeaf(int x,int y,int z){return block(x,y,z).id().equals("minecraft:oak_leaves");}
+            public boolean uprightLog(int x,int y,int z){return block(x,y,z).id().equals("minecraft:oak_log");}
+        };
+        var cut=new ConstructionPlan(List.of(new Cell(0,63,0,RoadMaterial.DIRT_PATH,Status.READY,"",
+            List.of(new Task(Kind.CUT,0,63,0,"minecraft:dirt","minecraft:air","")))));
+        var flat=new ConstructionPlan(List.of(new Cell(0,64,0,RoadMaterial.DIRT_PATH,Status.READY,"",List.of())));
+        var cleared=treePlanner.plan(cut,terrain,(x,z)->false,after->after.block(0,65,0).kind()==BlockKind.AIR?flat:cut);
+        check(cleared.operations(Kind.FELL_LOG)==3&&cleared.operations(Kind.TRIM_LEAF)==1);
+        check(cleared.operations(Kind.CUT)==0&&cleared.operations(Kind.PLANT_SAPLING)==1);
+        check(cleared.materials().get("minecraft:oak_sapling")==1);
+        var plant=cleared.cells().stream().filter(c->c.reason().equals("Replacement sapling")).findFirst().orElseThrow();
+        check(Math.max(Math.abs(plant.x()),Math.abs(plant.z()))>3);
+        check(treePlanner.plan(cut,terrain,(x,z)->z==2,after->flat).equals(cut));
+        check(treePlanner.plan(cut,terrain,(x,z)->Math.max(Math.abs(x),Math.abs(z-2))>=3,after->flat).equals(cut));
+        var work=new RoadConstruction(UUID.randomUUID(),0,cleared.cells().size());
+        check(WorkSections.hasTreeClearing(cleared,work));
+        for(int c=0;c<cleared.cells().size();c++){
+            var tasks=cleared.cells().get(c).tasks();
+            if(!tasks.isEmpty()&&tasks.getFirst().kind().clearingTree())work.restoreDone(c,tasks.size());
+        }
+        check(!WorkSections.hasTreeClearing(cleared,work));
     }
 }

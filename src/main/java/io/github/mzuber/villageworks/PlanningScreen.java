@@ -47,9 +47,10 @@ final class PlanningScreen extends Screen {
             }
             button("Lights: "+(data.lighting()?"ON":"OFF"),l+half+8,y,half,step-2,()->command("vw lighting "+!data.lighting()),true);
         }else if(tab==1){
-            int y=contentTop()+13,step=Math.max(16,Math.min(24,(contentBottom()-y)/3));
+            int y=contentTop()+13,step=Math.max(16,Math.min(24,(contentBottom()-y)/4));
             button("Lights: "+(data.lighting()?"ON":"OFF"),l,y,r-l,step-2,()->command("vw lighting "+!data.lighting()),true);
             button("Slab transitions: "+(data.slabs()?"ON":"OFF"),l,y+step,r-l,step-2,()->command("vw slabs "+!data.slabs()),true);
+            button("Propose tree clearing: "+(data.treeClearing()?"ON":"OFF"),l,y+3*step,r-l,step-2,()->command("vw trees "+!data.treeClearing()),true);
             button("Retaining walls: "+(data.walls()?"ON":"OFF"),l,y+2*step,r-l,step-2,()->command("vw walls "+!data.walls()),true);
         }
         int quarter=(r-l-12)/4;

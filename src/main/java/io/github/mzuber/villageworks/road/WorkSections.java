@@ -65,6 +65,15 @@ public final class WorkSections {
         return sections.size();
     }
     public List<Integer> allCells(){return sections.stream().flatMap(Collection::stream).toList();}
+    public static boolean hasTreeClearing(ConstructionPlan plan,RoadConstruction work){
+        for(int i=0;i<plan.cells().size();i++){
+            var cell=plan.cells().get(i);
+            if(cell.material()!=RoadMaterial.TREE_WORK)break;
+            int done=work.done(i);
+            if(done<cell.tasks().size()&&cell.tasks().get(done).kind().clearingTree())return true;
+        }
+        return false;
+    }
     public static int total(ConstructionPlan plan){return plan.cells().stream().mapToInt(c->c.tasks().size()).sum();}
     public static Map<String,Integer> needs(ConstructionPlan plan,RoadConstruction work,List<Integer> cells){
         var needs=new TreeMap<String,Integer>();

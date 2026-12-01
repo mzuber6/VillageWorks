@@ -16,6 +16,20 @@ final class PlanningTerrain implements ConstructionPlanner.Terrain {
     @Override public boolean sturdy(int x,int y,int z){
         var p=new BlockPos(x,y,z);return level.hasChunkAt(p)&&block(x,y,z).kind()==NATURAL&&level.getBlockState(p).isFaceSturdy(level,p,net.minecraft.core.Direction.UP);
     }
+    @Override public boolean naturalLeaf(int x,int y,int z){
+        var p=new BlockPos(x,y,z);
+        if(!level.hasChunkAt(p))return false;
+        var state=level.getBlockState(p);
+        var persistent=net.minecraft.world.level.block.state.properties.BlockStateProperties.PERSISTENT;
+        return state.is(BlockTags.LEAVES)&&state.hasProperty(persistent)&&!state.getValue(persistent);
+    }
+    @Override public boolean uprightLog(int x,int y,int z){
+        var p=new BlockPos(x,y,z);
+        if(!level.hasChunkAt(p))return false;
+        var state=level.getBlockState(p);
+        var axis=net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS;
+        return state.is(BlockTags.LOGS)&&state.hasProperty(axis)&&state.getValue(axis)==net.minecraft.core.Direction.Axis.Y;
+    }
     @Override public int minY(){return level.getMinY();}
     @Override public int maxY(){return level.getMaxY();}
     @Override public OptionalInt height(int x,int z){

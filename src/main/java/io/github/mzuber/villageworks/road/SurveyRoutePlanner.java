@@ -12,11 +12,19 @@ public final class SurveyRoutePlanner {
         // already fits. This avoids a more expensive directional search on open
         // terrain, while a narrow bottleneck triggers a different route search.
         List<RoadPlanner.Point> prior=null;
+        Result best=null;
+        double bestCost=Double.POSITIVE_INFINITY;
         var direct=new RoadPlanner().plan(markers,walkable);
         if(direct.isPresent()){
             prior=direct.get();
             var plan=planner.plan(id,prior,markers,style,grading,terrain);
-            if(plan.buildable())return Optional.of(new Result(prior,plan));
+            if(plan.buildable()){
+                var candidate=new Result(prior,plan);
+                long cuts=canopyCuts(plan,terrain);
+                if(cuts==0)return Optional.of(candidate);
+                best=candidate;
+                bestCost=routeCost(candidate,cuts);
+            }
         }
         // Strict widest-first; relaxed permits variable-width sections and the local
         // corridor optimizer to resolve tight spots. Neither is accepted until the
@@ -26,8 +34,25 @@ public final class SurveyRoutePlanner {
             if(route.isEmpty()||route.get().equals(prior))continue;
             prior=route.get();
             var plan=planner.plan(id,prior,markers,style,grading,terrain);
-            if(plan.buildable())return Optional.of(new Result(prior,plan));
+            if(!plan.buildable())continue;
+            var candidate=new Result(prior,plan);
+            long cuts=canopyCuts(plan,terrain);
+            if(best==null&&cuts==0)return Optional.of(candidate);
+            double cost=routeCost(candidate,cuts);
+            if(cost<bestCost){
+                best=candidate;
+                bestCost=cost;
+            }
         }
-        return Optional.empty();
+        return Optional.ofNullable(best);
+    }
+
+    private static long canopyCuts(ConstructionPlan plan,ConstructionPlanner.Terrain terrain){
+        return plan.cells().stream().filter(cell->ConstructionPlanner.canopyCut(cell,terrain)).count();
+    }
+
+    private static double routeCost(Result result,long canopyCuts){
+        // Accept a modest detour when it avoids excavating under a tree.
+        return RoadPlanner.length(result.route())+2.0*canopyCuts;
     }
 }

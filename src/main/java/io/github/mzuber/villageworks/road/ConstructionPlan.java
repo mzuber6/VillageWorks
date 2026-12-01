@@ -5,7 +5,8 @@ import java.util.*;
 public record ConstructionPlan(List<Cell> cells) {
     public ConstructionPlan {cells=List.copyOf(cells);}
     public enum Kind {
-        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1), SLAB(4), RETAIN_CUT(4), RETAIN_FILL(4);
+        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1), SLAB(4), RETAIN_CUT(4), RETAIN_FILL(4), FELL_LOG(4), TRIM_LEAF(1), PLANT_SAPLING(2);
+        public boolean clearingTree(){return this==FELL_LOG||this==TRIM_LEAF;}
         public final int units; Kind(int units){this.units=units;}
     }
     public enum Status { READY, MARKER, BLOCKED, UNLOADED }

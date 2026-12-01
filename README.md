@@ -3,6 +3,27 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 5D — tree routing, clearing, and replanting preview
+
+Install `build/libs/village-works-0.5.4-preview.2.jar` on client and server.
+Road data v8 reads earlier saves.
+
+1. Resurvey the low-canopy route at its previous width and grading to test
+   whether a short bend avoids cutting into the ground.
+2. Refresh construction planning on a route where a low branch still
+   forces a cut, or where a tree blocks the wider road footprint. Enable
+   **Propose tree clearing** in **Features**. Pink particles mark planned
+   clearing and green particles mark the replacement sapling. Toggle the
+   feature off to compare the existing grade without tree work.
+3. Use Creative `/vw testbuild` and `/vw testundo` to check the proposed
+   changes, or commission construction and choose **Approve clearing &
+   build**. For physical construction, put matching saplings in the camp
+   supplies chest. Workers clear the planned logs and obstructing leaves,
+   recover usable materials, and plant the replacement outside the road.
+4. Preview supports eligible single-column oak, birch, spruce and cherry
+   trunks. It skips ambiguous trunks, persistent leaves and trees without
+   a suitable replanting site. The centerline must be walkable for surveying.
+
 ## Phase 5C — slab transitions and retaining walls preview (0.5.3.1)
 
 Replace the previous JAR on client and server with

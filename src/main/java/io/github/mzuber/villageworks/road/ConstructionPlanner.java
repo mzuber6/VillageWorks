@@ -12,6 +12,11 @@ public final class ConstructionPlanner {
         OptionalInt height(int x,int z);
         Block block(int x,int y,int z);
         default boolean sturdy(int x,int y,int z){var b=block(x,y,z);return b.kind()==BlockKind.NATURAL&&!b.id().equals("minecraft:dirt_path");}
+        default boolean naturalLeaf(int x,int y,int z){return false;}
+        default boolean uprightLog(int x,int y,int z){return false;}
+        default boolean plantSoil(int x,int y,int z){
+            return Set.of("minecraft:grass_block","minecraft:dirt","minecraft:coarse_dirt","minecraft:podzol","minecraft:rooted_dirt","minecraft:mycelium").contains(block(x,y,z).id());
+        }
         default int minY(){return -64;}
         default int maxY(){return 319;}
     }
@@ -247,6 +252,18 @@ public final class ConstructionPlanner {
         for(var state=best;state!=null;state=state.previous)result.add(state.point);
         Collections.reverse(result);return result;
     }
+    static boolean canopyCut(Cell cell,Terrain terrain){
+        if(cell.tasks().stream().noneMatch(t->t.kind()==Kind.CUT))return false;
+        var height=terrain.height(cell.x(),cell.z());
+        if(height.isEmpty())return false;
+        int natural=height.getAsInt();
+        for(int y=natural;y<natural+2;y++){
+            var block=terrain.block(cell.x(),y,cell.z());
+            if(block.kind()==BlockKind.PROTECTED&&block.id().endsWith("_leaves"))return true;
+        }
+        return false;
+    }
+
     private long score(Map<Column,Target> footprint,GradingMode mode,Terrain terrain,Set<Column> markers,Map<Evaluation,Long> cache){
         long result=0;
         for(var e:footprint.entrySet()){
@@ -257,11 +274,12 @@ public final class ConstructionPlanner {
                 if(cell.status()!=Status.READY)return BLOCKED_COST;
                 // Unnecessary cuts leave a trench. Filling isolated dips is cheaper,
                 // while repeated fill still loses to following a natural terrace.
-                return cell.tasks().stream().mapToLong(task->switch(task.kind()){
+                long work=cell.tasks().stream().mapToLong(task->switch(task.kind()){
                     case CUT -> CUT_COST;
                     case FILL -> 5;
                     default -> 1;
                 }).sum();
+                return work+(canopyCut(cell,terrain)?120:0);
             });
         }
         return result;

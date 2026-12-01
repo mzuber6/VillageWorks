@@ -13,7 +13,7 @@ public final class RoadStore {
         var registry = new ProjectRegistry();
         if (!Files.exists(file)) return registry;
         try (var in = new DataInputStream(Files.newInputStream(file))) {
-            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7)throw new IOException("Unsupported road data version");
+            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)throw new IOException("Unsupported road data version");
             for (int n = count(in, 10000); n > 0; n--) {
                 UUID id = UUID.fromString(in.readUTF()), owner = UUID.fromString(in.readUTF());
                 String name = in.readUTF();
@@ -35,6 +35,7 @@ public final class RoadStore {
                     var style=RoadStyle.valueOf(in.readUTF());var grading=GradingMode.valueOf(in.readUTF());
                     if(version>=6)road.restoreLighting(in.readBoolean());
                     if(version>=7)road.restoreGradeFeatures(in.readBoolean(),in.readBoolean());
+                    if(version>=8)road.restoreTreeClearing(in.readBoolean());
                     var plan=in.readBoolean()?readPlan(in):null;
                     road.restorePlanning(style,grading,status==ProjectStatus.PLANNING?null:plan);
                 }
@@ -120,7 +121,7 @@ public final class RoadStore {
         Path tmp = Files.createTempFile(file.getParent(),"roads-", ".tmp");
         try {
             try (var out = new DataOutputStream(Files.newOutputStream(tmp))) {
-                out.writeInt(7); out.writeInt(registry.all().size());
+                out.writeInt(8); out.writeInt(registry.all().size());
                 for (var project : registry.all()) {
                     var road = (RoadProject)project;
                     out.writeUTF(road.id().toString()); out.writeUTF(road.owner().toString());
@@ -131,7 +132,7 @@ public final class RoadStore {
                     }
                     out.writeInt(road.route().size());
                     for (var p : road.route()) { out.writeInt(p.x()); out.writeInt(p.y()); out.writeInt(p.z()); }
-                    out.writeUTF(road.style().name());out.writeUTF(road.grading().name());out.writeBoolean(road.lighting());out.writeBoolean(road.slabs());out.writeBoolean(road.walls());
+                    out.writeUTF(road.style().name());out.writeUTF(road.grading().name());out.writeBoolean(road.lighting());out.writeBoolean(road.slabs());out.writeBoolean(road.walls());out.writeBoolean(road.treeClearing());
                     out.writeBoolean(road.constructionPlan().isPresent());
                     if(road.constructionPlan().isPresent())writePlan(out,road.constructionPlan().get());
                     out.writeBoolean(road.work().isPresent());

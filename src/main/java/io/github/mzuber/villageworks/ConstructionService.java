@@ -50,6 +50,8 @@ final class ConstructionService {
         if(name!=null&&name.getString().equals(TOOL)){v.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY);v.setDropChance(EquipmentSlot.MAINHAND,.085f);}
     }
     private static ItemStack tool(ConstructionPlan.Task t){
+        if(t.kind()==ConstructionPlan.Kind.FELL_LOG)return new ItemStack(Items.IRON_AXE);
+        if(t.kind()==ConstructionPlan.Kind.TRIM_LEAF)return new ItemStack(Items.SHEARS);
         return new ItemStack(t.expected().equals("minecraft:stone")||t.expected().equals("minecraft:mud_bricks")?Items.IRON_PICKAXE:Items.IRON_SHOVEL);
     }
     private static void swing(Villager v,ItemStack tool){
@@ -153,6 +155,16 @@ final class ConstructionService {
         if(current.hasBlockEntity()||current.getBlock() instanceof LightningRodBlock||markerConflict(roads,CampWorld.dimension(level),pos))return "Protected block/marker at "+pos.toShortString();
         if(!id(current).equals(t.expected())&&!id(current).equals(t.result()))return "Terrain changed at "+pos.toShortString()+" (expected "+t.expected()+")";
         var terrain=new PlanningTerrain(level);
+        if(cell.material()==RoadMaterial.TREE_WORK){
+            if(featureConflict(level,roads,road,employment,pos))return "Tree work overlaps another project or camp";
+            if(id(current).equals(t.result()))return null;
+            if(t.kind()==ConstructionPlan.Kind.FELL_LOG)
+                return terrain.uprightLog(pos.getX(),pos.getY(),pos.getZ())?null:"Tree trunk changed";
+            if(t.kind()==ConstructionPlan.Kind.TRIM_LEAF)
+                return terrain.naturalLeaf(pos.getX(),pos.getY(),pos.getZ())?null:"Protected leaves";
+            var sapling=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(t.result())).orElseThrow().defaultBlockState();
+            return current.isAir()&&sapling.canSurvive(level,pos)?null:"Replacement sapling site changed";
+        }
         if(t.kind()==ConstructionPlan.Kind.SLAB||t.kind()==ConstructionPlan.Kind.RETAIN_CUT||t.kind()==ConstructionPlan.Kind.RETAIN_FILL){
             if(featureConflict(level,roads,road,employment,pos))return "Grade feature overlaps another project or camp";
             if(t.kind()==ConstructionPlan.Kind.SLAB){
@@ -225,7 +237,8 @@ final class ConstructionService {
         var current=level.getBlockState(pos);String problem=validate(level,roads,road,employment,cell,task,pos,current);
         if(problem!=null){member.note(problem);halt(road,work,problem,save);clearTool(v);return;}
         if(id(current).equals(task.result())){work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);save.run();return;}
-        if(!near(v,pos,3.5)){move(v,approach(level,v,pos));member.note("Traveling to work at "+pos.toShortString());return;}
+        var workPos=task.kind().clearingTree()?new BlockPos(cell.x(),cell.y(),cell.z()):pos;
+        if(!near(v,workPos,3.5)){move(v,approach(level,v,workPos));member.note("Traveling to work at "+pos.toShortString());return;}
         if(!task.supply().isEmpty()&&member.available(task.supply())==0)return;
         var result=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(task.result())).orElseThrow().defaultBlockState();
         if(task.kind()==ConstructionPlan.Kind.SLAB)result=result.setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM);
@@ -236,7 +249,7 @@ final class ConstructionService {
         }
         var tool=tool(task);
         var drops=new TreeMap<String,Integer>();
-        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR||task.kind()==ConstructionPlan.Kind.RETAIN_CUT){
+        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR||task.kind()==ConstructionPlan.Kind.RETAIN_CUT||task.kind().clearingTree()){
             for(var stack:Block.getDrops(current,level,pos,null,v,tool)){
                 if(stack.isEmpty())continue;
                 if(!plain(stack)){halt(road,work,"Recovered item has unsupported custom data; clear this block manually",save);return;}
@@ -244,13 +257,19 @@ final class ConstructionService {
             }
         }
         var prevSupply=new TreeMap<>(member.supplies());var prevRecovery=new TreeMap<>(member.recovered());int prev=work.done(cellIndex);
-        int flags=cell.material()==RoadMaterial.ROAD_LIGHT?Block.UPDATE_ALL:FLAGS;
+        int flags=(cell.material()==RoadMaterial.ROAD_LIGHT||task.kind().clearingTree())?Block.UPDATE_ALL:FLAGS;
         boolean changed=level.setBlock(pos,result,flags);
         if((!changed&&!level.getBlockState(pos).equals(result))||!id(level.getBlockState(pos)).equals(task.result())){
             level.setBlock(pos,current,flags);halt(road,work,"Block placement failed",save);return;
         }
         member.consume(task.supply());drops.forEach((k,n)->member.recovered().merge(k,n,Integer::sum));work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);
-        member.note("Building at "+pos.toShortString());
+        String activity=switch(task.kind()){
+            case FELL_LOG -> "Felling tree at ";
+            case TRIM_LEAF -> "Clearing branches at ";
+            case PLANT_SAPLING -> "Planting replacement at ";
+            default -> "Building at ";
+        };
+        member.note(activity+pos.toShortString());
         try{save.run();}catch(RuntimeException ex){
             level.setBlock(pos,current,flags);work.restoreDone(cellIndex,prev);work.claim(member,cellIndex);
             member.supplies().clear();member.supplies().putAll(prevSupply);member.recovered().clear();member.recovered().putAll(prevRecovery);throw ex;
@@ -348,7 +367,9 @@ final class ConstructionService {
         if(v.isSleeping())v.stopSleeping();
         boolean finishing=sections.current(plan,work)==sections.sections().size();
         if(finishing&&member.carried()==0){releaseClaim(work,member,save);member.note("Finished");clearTool(v);WorkerTravel.stop(v);v.getNavigation().stop();return Shift.FINISHED;}
-        int cellIndex=sections.pick(plan,work,member,t->readyTask(level,member,t));
+        boolean clearing=WorkSections.hasTreeClearing(plan,work);
+        java.util.function.Predicate<ConstructionPlan.Task> ready=t->(!clearing||t.kind().clearingTree())&&readyTask(level,member,t);
+        int cellIndex=sections.pick(plan,work,member,ready);
         if(finishing||member.depot()||cellIndex<0||member.carried()>settings.carryLimit()+32||member.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
             releaseClaim(work,member,save);
             var chest=CampWorld.chest(site,false);
@@ -364,7 +385,7 @@ final class ConstructionService {
                 if(member.carried()>0){member.note("Make space in camp chests for remaining cargo");return Shift.WAIT;}
                 member.note("Finished");return Shift.FINISHED;
             }
-            cellIndex=sections.pick(plan,work,member,t->readyTask(level,member,t));
+            cellIndex=sections.pick(plan,work,member,ready);
             if(cellIndex<0){member.note("Waiting for supplies or another worker's claim");return Shift.WAIT;}
             if(member.carried()>=settings.carryLimit()&&member.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
                 member.note("Make room in recovered materials chest");return Shift.WAIT;

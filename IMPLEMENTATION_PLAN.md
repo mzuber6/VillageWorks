@@ -764,3 +764,34 @@ short trench for clearance. Phase 5D covers this case.
   in the plan.
 - Test a short detour, a tree that would otherwise force a trench, and a
   protected structure touching a canopy. Custom palettes follow in Phase 5E.
+
+#### 5D routing preview — 0.5.4-preview.1
+
+- Penalize ground cuts that only lower the road beneath low leaves. If the
+  ordinary survey would still create one, compare full-width routes before
+  choosing. A short detour can beat a trench. Keep low-canopy cuts available
+  when the route has no worthwhile alternative.
+- Regression covers a clear centerline with a wider footprint that clips
+  canopy, forcing a choice between a trench and a short bend.
+- Test by resurveying the affected road and previewing the full footprint
+  at its original width and grading. Refreshing an estimate can refine the
+  existing corridor, while resurveying can choose a new corridor.
+- Selective removal, approval and replanting are still pending.
+
+#### 5D combined preview — 0.5.4-preview.2
+
+- Construction planning proposes clearing a supported tree only when the
+  selected corridor would otherwise remain blocked or use a canopy trench,
+  and only when a suitable matching sapling site exists. Toggle proposals
+  under Features. Preview and confirmation show the tree work before any
+  blocks change. A survey can accept a tree-blocked full-width footprint
+  when the centerline remains walkable and the proposed work resolves it.
+- Plan supports simple single-column oak, birch, spruce and cherry trees.
+  Require upright matching logs and a nonpersistent crown, avoid adjacent
+  build materials, trim only the obstructing natural leaves assigned to the
+  trunk, and reserve clearance around the sapling site. Ambiguous trees are
+  left in place.
+- Workers clear the tree operations before paving and plant using matching
+  saplings delivered through normal camp supplies. Creative test build
+  validates and includes the same tree operations in its undo snapshot.
+  Road data v8 stores the proposal toggle and reads earlier versions.

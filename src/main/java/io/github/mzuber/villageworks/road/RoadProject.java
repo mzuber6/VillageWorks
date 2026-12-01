@@ -7,7 +7,10 @@ public final class RoadProject extends AbstractProject {
     private RoadStyle style=RoadStyle.COUNTRY_TRAIL;
     private GradingMode grading=GradingMode.MINIMAL;
     private ConstructionPlan constructionPlan;
-    private boolean lighting=true,slabs=true,walls=false;
+    private boolean lighting=true,slabs=true,walls=false,treeClearing=true;
+    public boolean treeClearing(){return treeClearing;}
+    public void configureTreeClearing(boolean enabled){requireEditable();if(treeClearing!=enabled){treeClearing=enabled;constructionPlan=null;}}
+    void restoreTreeClearing(boolean enabled){treeClearing=enabled;}
     public boolean slabs(){return slabs;} public boolean walls(){return walls;}
     public void configureSlabs(boolean enabled){requireEditable();if(slabs!=enabled){slabs=enabled;constructionPlan=null;}}
     public void configureWalls(boolean enabled){requireEditable();if(walls!=enabled){walls=enabled;constructionPlan=null;}}
