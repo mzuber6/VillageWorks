@@ -29,7 +29,7 @@ final class TestRoadBuilder {
         if(!level.isInWorldBounds(pos)||!level.getWorldBorder().isWithinBounds(pos)||!level.hasChunkAt(pos))
             throw new IllegalStateException("Unloaded/out of bounds block at "+pos.toShortString());
     }
-    Map<BlockPos,Edit> validate(ServerPlayer player,RoadProject road,ConstructionPlan plan){
+    Map<BlockPos,Edit> validate(ServerPlayer player,RoadProject road,ConstructionPlan plan,ConstructionPlan fresh){
         var level=player.level();
         if(!road.owner().equals(player.getUUID())||!road.markers().getFirst().dimension().equals(level.dimension().identifier().toString()))
             throw new IllegalStateException("Visit your road's dimension.");
@@ -40,7 +40,6 @@ final class TestRoadBuilder {
                 throw new IllegalStateException("Registered rod is missing at "+pos.toShortString());
         }
         if(plan.cells().size()>LIMIT)throw new IllegalStateException("Test build is limited to "+LIMIT+" footprint cells.");
-        var fresh=new ConstructionPlanner().plan(road.id(),road.route(),road.markers(),road.style(),road.grading(),new PlanningTerrain(level));
         if(!fresh.equals(plan))throw new IllegalStateException("Terrain or plan changed. Refresh estimate before testing.");
         var edits=new LinkedHashMap<BlockPos,Edit>();
         int tasks=0;
@@ -62,11 +61,13 @@ final class TestRoadBuilder {
         edits.entrySet().removeIf(e->e.getValue().before.equals(e.getValue().after));
         return edits;
     }
-    int apply(ServerPlayer p,RoadProject road,ConstructionPlan plan){
-        var edits=validate(p,road,plan);
+    int apply(ServerPlayer p,RoadProject road,ConstructionPlan plan,ConstructionPlan fresh){
+        var edits=validate(p,road,plan,fresh);
         if(edits.isEmpty())return 0;
         write(p.level(),edits,false);
-        undo.put(p.getUUID(),new Undo(p.level(),Collections.unmodifiableMap(new LinkedHashMap<>(edits))));
+        var actual=new LinkedHashMap<BlockPos,Edit>();
+        edits.forEach((pos,edit)->actual.put(pos,new Edit(edit.before,p.level().getBlockState(pos))));
+        undo.put(p.getUUID(),new Undo(p.level(),Collections.unmodifiableMap(actual)));
         return edits.size();
     }
     int undo(ServerPlayer p){
@@ -80,18 +81,23 @@ final class TestRoadBuilder {
         }
         write(p.level(),snapshot.edits,true);undo.remove(p.getUUID());return snapshot.edits.size();
     }
+    private static int flags(Edit edit){
+        var fence=net.minecraft.world.level.block.Blocks.BIRCH_FENCE;var torch=net.minecraft.world.level.block.Blocks.TORCH;
+        return edit.before.is(fence)||edit.after.is(fence)||edit.before.is(torch)||edit.after.is(torch)?Block.UPDATE_ALL:FLAGS;
+    }
     private static void write(ServerLevel level,Map<BlockPos,Edit> edits,boolean reverse){
         var applied=new ArrayList<Map.Entry<BlockPos,Edit>>();
         var sequence=new ArrayList<>(edits.entrySet());if(reverse)Collections.reverse(sequence);
         try {
             for(var e:sequence){
                 var state=reverse?e.getValue().before:e.getValue().after;
-                if(!level.setBlock(e.getKey(),state,FLAGS)&&!level.getBlockState(e.getKey()).equals(state))
+                if(!level.setBlock(e.getKey(),state,flags(e.getValue()))&&!level.getBlockState(e.getKey()).equals(state))
                     throw new IllegalStateException("Failed to change "+e.getKey().toShortString());
                 applied.add(e);
+                if(!id(level.getBlockState(e.getKey())).equals(id(state)))throw new IllegalStateException("Block did not survive at "+e.getKey().toShortString());
             }
         }catch(RuntimeException ex){
-            for(var e:applied.reversed())level.setBlock(e.getKey(),reverse?e.getValue().after:e.getValue().before,FLAGS);
+            for(var e:applied.reversed())level.setBlock(e.getKey(),reverse?e.getValue().after:e.getValue().before,flags(e.getValue()));
             throw ex;
         }
     }

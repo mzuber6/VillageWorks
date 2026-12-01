@@ -81,7 +81,7 @@ public final class CrewConstructionTest {
                 out.writeInt(1);out.writeUTF("minecraft:coarse_dirt");out.writeInt(7);
                 out.writeInt(1);out.writeUTF("minecraft:dirt");out.writeInt(2);out.writeBoolean(false);out.writeInt(0);out.writeUTF("Legacy travel");
             }
-            var legacyRegistry=store.load();var old=((RoadProject)legacyRegistry.find(road.id()).orElseThrow()).work().orElseThrow();
+            var legacyRegistry=store.load();var legacyRoad=(RoadProject)legacyRegistry.find(road.id()).orElseThrow();check(!legacyRoad.lighting());var old=legacyRoad.work().orElseThrow();
             check(old.size()==1&&old.fee()==3&&old.member(a).carried()==9&&old.member(a).claim()==-1&&!old.member(a).depot());
             store.save(legacyRegistry);check(((RoadProject)store.load().find(road.id()).orElseThrow()).work().orElseThrow().member(a).carried()==9);
         }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}

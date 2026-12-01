@@ -11,6 +11,7 @@ public final class ConstructionPlanner {
         /** Empty when the chunk is not loaded. Returns first air above the surface. */
         OptionalInt height(int x,int z);
         Block block(int x,int y,int z);
+        default boolean sturdy(int x,int y,int z){var b=block(x,y,z);return b.kind()==BlockKind.NATURAL&&!b.id().equals("minecraft:dirt_path");}
         default int minY(){return -64;}
         default int maxY(){return 319;}
     }

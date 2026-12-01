@@ -13,6 +13,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
 final class PlanningTerrain implements ConstructionPlanner.Terrain {
     private final ServerLevel level;
     PlanningTerrain(ServerLevel level){this.level=level;}
+    @Override public boolean sturdy(int x,int y,int z){
+        var p=new BlockPos(x,y,z);return level.hasChunkAt(p)&&block(x,y,z).kind()==NATURAL&&level.getBlockState(p).isFaceSturdy(level,p,net.minecraft.core.Direction.UP);
+    }
     @Override public int minY(){return level.getMinY();}
     @Override public int maxY(){return level.getMaxY();}
     @Override public OptionalInt height(int x,int z){

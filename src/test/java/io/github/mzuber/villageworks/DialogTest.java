@@ -26,6 +26,12 @@ public final class DialogTest {
             RoadMenuPayload.CODEC.encode(buffer,payload);
             if(!RoadMenuPayload.CODEC.decode(buffer).equals(payload))throw new AssertionError("Road menu packet round trip");
         } finally {buffer.release();}
+        var planning=new PlanningPayload("Harbor Road","COUNTRY_TRAIL","MINIMAL",true,true,false,List.of("Roadside lights: 2"),List.of("birch fence: 2"),List.of("Gold: lights"));
+        var planBuffer=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),net.minecraft.core.RegistryAccess.EMPTY);
+        try{
+            PlanningPayload.CODEC.encode(planBuffer,planning);
+            if(!PlanningPayload.CODEC.decode(planBuffer).equals(planning))throw new AssertionError("Planning lighting packet round trip");
+        }finally{planBuffer.release();}
         System.out.println("Village Works dialog and road-menu codec checks passed");
     }
 }

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.mzuber"
-version = "0.5.1"
+version = "0.5.2"
 
 base {
     archivesName.set("village-works")
@@ -89,7 +89,13 @@ val crewConstructionTest = tasks.register<JavaExec>("crewConstructionTest") {
     mainClass.set("io.github.mzuber.villageworks.CrewConstructionTest")
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
 }
-tasks.check { dependsOn(regressionTest, dialogTest, planningTest, employmentTest, waterTravelTest, constructionTest, crewConstructionTest) }
+val lightingTest = tasks.register<JavaExec>("lightingTest") {
+    dependsOn(tasks.testClasses)
+    classpath = files(sourceSets["test"].output, sourceSets["main"].output)
+    mainClass.set("io.github.mzuber.villageworks.LightingTest")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+}
+tasks.check { dependsOn(regressionTest, dialogTest, planningTest, employmentTest, waterTravelTest, constructionTest, crewConstructionTest, lightingTest) }
 
 // Regression checks use the standalone runner above; no test framework is needed.
 tasks.test { enabled = false }

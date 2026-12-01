@@ -140,10 +140,32 @@ final class ConstructionService {
             if(m.dimension().equals(dim)&&m.x()==pos.getX()&&m.z()==pos.getZ())return true;
         return false;
     }
-    private static String validate(ServerLevel level,ProjectRegistry roads,ConstructionPlan.Cell cell,ConstructionPlan.Task t,BlockPos pos,BlockState current){
+    private static String validate(ServerLevel level,ProjectRegistry roads,RoadProject road,EmploymentService employment,ConstructionPlan.Cell cell,ConstructionPlan.Task t,BlockPos pos,BlockState current){
         if(current.hasBlockEntity()||current.getBlock() instanceof LightningRodBlock||markerConflict(roads,CampWorld.dimension(level),pos))return "Protected block/marker at "+pos.toShortString();
         if(!id(current).equals(t.expected())&&!id(current).equals(t.result()))return "Terrain changed at "+pos.toShortString()+" (expected "+t.expected()+")";
         var terrain=new PlanningTerrain(level);
+        if(cell.material()==RoadMaterial.ROAD_LIGHT){
+            var reserved=employment.campReserved(level);String dim=CampWorld.dimension(level);
+            for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)if(reserved.test(pos.offset(dx,0,dz)))return "Camp too close to planned light";
+            for(var project:roads.all())if(project instanceof RoadProject other&&!other.id().equals(road.id())&&!other.markers().isEmpty()&&other.markers().getFirst().dimension().equals(dim)){
+                if(other.markers().stream().anyMatch(m->Math.max(Math.abs(m.x()-pos.getX()),Math.abs(m.z()-pos.getZ()))<=1)||
+                   other.route().stream().anyMatch(m->Math.max(Math.abs(m.x()-pos.getX()),Math.abs(m.z()-pos.getZ()))<=1)||
+                   other.constructionPlan().map(plan->plan.cells().stream().anyMatch(c->Math.max(Math.abs(c.x()-pos.getX()),Math.abs(c.z()-pos.getZ()))<=1)).orElse(false))return "Another road is too close to planned light";
+            }
+            if(!terrain.sturdy(cell.x(),cell.y()-1,cell.z()))return "Missing lamp foundation";
+            for(int y=cell.y();y<=cell.y()+1;y++){
+                int h=y;String actual=terrain.block(cell.x(),y,cell.z()).id();
+                if(cell.tasks().stream().filter(task->task.y()==h).noneMatch(task->task.expected().equals(actual)||task.result().equals(actual)))return "Light site obstructed";
+            }
+            if(t.kind()==ConstructionPlan.Kind.CLEAR){
+                if(!id(current).equals(t.result())&&terrain.block(pos.getX(),pos.getY(),pos.getZ()).kind()!=ConstructionPlanner.BlockKind.VEGETATION)return "Protected vegetation";
+            }else if(t.kind()==ConstructionPlan.Kind.LIGHT_POST){
+                if(!level.getBlockState(pos.above()).isAir()&&!level.getBlockState(pos.above()).is(Blocks.TORCH))return "Space above lamp obstructed";
+            }else if(t.kind()==ConstructionPlan.Kind.LIGHT_TORCH){
+                if(!level.getBlockState(pos.below()).is(Blocks.BIRCH_FENCE)||!Blocks.TORCH.defaultBlockState().canSurvive(level,pos))return "Lamp torch needs its fence support";
+            }else return "Invalid light task";
+            return null;
+        }
         var kind=terrain.block(pos.getX(),pos.getY(),pos.getZ()).kind();
         if(!id(current).equals(t.result())){
             if(t.kind()==ConstructionPlan.Kind.CLEAR&&kind!=ConstructionPlanner.BlockKind.VEGETATION)return "Protected vegetation";
@@ -167,11 +189,11 @@ final class ConstructionService {
         var pos=new BlockPos(task.x(),task.y(),task.z());
         return loaded(level,pos)&&id(level.getBlockState(pos)).equals(task.result());
     }
-    private void execute(RoadProject road,RoadConstruction work,RoadConstruction.Member member,int cellIndex,ConstructionPlan.Cell cell,ConstructionPlan.Task task,ServerLevel level,Villager v,ProjectRegistry roads,Runnable save){
+    private void execute(RoadProject road,RoadConstruction work,RoadConstruction.Member member,int cellIndex,ConstructionPlan.Cell cell,ConstructionPlan.Task task,ServerLevel level,Villager v,ProjectRegistry roads,EmploymentService employment,Runnable save){
         if(member.claim()!=cellIndex||work.claimedByOther(member,cellIndex))throw new IllegalStateException("Lost work claim");
         var pos=new BlockPos(task.x(),task.y(),task.z());
         if(!loaded(level,pos)){WorkerTravel.hold(level,pos);member.note("Loading work section");return;}
-        var current=level.getBlockState(pos);String problem=validate(level,roads,cell,task,pos,current);
+        var current=level.getBlockState(pos);String problem=validate(level,roads,road,employment,cell,task,pos,current);
         if(problem!=null){member.note(problem);halt(road,work,problem,save);clearTool(v);return;}
         if(id(current).equals(task.result())){work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);save.run();return;}
         if(!near(v,pos,3.5)){move(v,approach(level,v,pos));member.note("Traveling to work at "+pos.toShortString());return;}
@@ -179,7 +201,7 @@ final class ConstructionService {
         var result=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(task.result())).orElseThrow().defaultBlockState();
         if(result.hasBlockEntity()){halt(road,work,"Unexpected block entity in plan",save);return;}
         if(!result.isAir()&&!result.getCollisionShape(level,pos).isEmpty()&&
-            !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,new AABB(pos)).isEmpty()){
+            !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,result.getCollisionShape(level,pos).bounds().move(pos)).isEmpty()){
             move(v,approach(level,v,pos));member.note("Waiting for space to place block");return;
         }
         var tool=tool(task);
@@ -192,11 +214,15 @@ final class ConstructionService {
             }
         }
         var prevSupply=new TreeMap<>(member.supplies());var prevRecovery=new TreeMap<>(member.recovered());int prev=work.done(cellIndex);
-        if(!level.setBlock(pos,result,FLAGS)&&!level.getBlockState(pos).equals(result)){halt(road,work,"Block placement failed",save);return;}
+        int flags=cell.material()==RoadMaterial.ROAD_LIGHT?Block.UPDATE_ALL:FLAGS;
+        boolean changed=level.setBlock(pos,result,flags);
+        if((!changed&&!level.getBlockState(pos).equals(result))||!id(level.getBlockState(pos)).equals(task.result())){
+            level.setBlock(pos,current,flags);halt(road,work,"Block placement failed",save);return;
+        }
         member.consume(task.supply());drops.forEach((k,n)->member.recovered().merge(k,n,Integer::sum));work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);
         member.note("Building at "+pos.toShortString());
         try{save.run();}catch(RuntimeException ex){
-            level.setBlock(pos,current,FLAGS);work.restoreDone(cellIndex,prev);work.claim(member,cellIndex);
+            level.setBlock(pos,current,flags);work.restoreDone(cellIndex,prev);work.claim(member,cellIndex);
             member.supplies().clear();member.supplies().putAll(prevSupply);member.recovered().clear();member.recovered().putAll(prevRecovery);throw ex;
         }
         WorkerTravel.stop(v);v.getNavigation().stop();v.getBrain().eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET);
@@ -336,7 +362,7 @@ final class ConstructionService {
             }
         }
         int n=work.done(cellIndex);if(n<cell.tasks().size()){
-            execute(road,work,member,cellIndex,cell,cell.tasks().get(n),level,v,roads,save);return Shift.ACTIVE;
+            execute(road,work,member,cellIndex,cell,cell.tasks().get(n),level,v,roads,employment,save);return Shift.ACTIVE;
         }
         releaseClaim(work,member,save);return Shift.ACTIVE;
     }

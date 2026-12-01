@@ -636,3 +636,47 @@ subphase; do not silently expand its scope to Phase 6 professions.
 - Commit locally at 0.5.1; user retains control of push.
 - Next: 5B roadside lighting (new optional build tasks, alternating birch
   fence/torch posts, preview and material consumption).
+
+### Phase 5B first playable roadside lighting preview — 0.5.2
+- Baseline 5A e027a23 accepted and pushed by user. New roads default to
+  lighting enabled; per-road toggle in planning Design / vanilla dialog,
+  persisted RoadStore v6 (reads v1–v5; legacy plans migrate lights off;
+  preserve paid plan/progress/crew cargo; employment remains v3). Toggling
+  on editable roads refreshes estimate without another survey fee; no
+  changes to paid or completed roads. Retrofits deferred to maintenance.
+- Pure LightingPlanner appends distinct roadside-light cells outside the
+  existing footprint; 8-block first station then every ~16 horizontal
+  blocks, alternating sides. On a short road >=4 blocks, try one midpoint
+  station. Search nearby safe edge ground with support, two clear/clearable
+  blocks and compatible height; avoid own markers, other registered
+  roads/markers, camp footprints and pending camp destinations, adjacent
+  protected objects, clustered lights and unloaded or fluid terrain.
+  Skip unsafe stations without marking road blocked; no lamp-specific
+  grading or path reroute. Existing road geometry remains unchanged.
+- Each fixture is a birch fence then standing torch, explicit task kinds
+  LIGHT_POST (2 labor units) and LIGHT_TORCH (1) with actual supplied item
+  consumption; optional clear vegetation task. Same multiworker exclusive
+  column claim maintains task order; missing torch materials don't stop
+  unrelated road tasks. Validate support, expected block IDs, obstruction,
+  protected columns and other road/camp reservations during execution.
+  Normal updates for actual lighting; torches require placed fence support.
+  Changed planned site blocks job safely until fixed/retried.
+- Planning payload and screen show on/off toggle, estimates for planned
+  and skipped stations, actual costs/required items; gold elevated
+  preview particles, green completed fixture. Creative testbuild uses
+  same lighting plan preflight and records actual resulting block states
+  for undo. Existing per-kind labor config works for new tasks.
+- LightingTest covers alternating 4 posts on 64-block flat road, spacing,
+  untouched footprint, material/labor totals, reserved/blocked/fluid
+  skip, vegetation clearing, toggle/paid locking, v6 persistence.
+  Existing v4 migration test verifies lights off; planning network codec
+  roundtrip includes toggle. All eight automated suite checks passed.
+  First 5B preview build, actual torch lighting, physical execution,
+  unanticipated placement interactions and multiplayer remain in-game
+  acceptance items. No commit/push until acceptance; next 5C stairs/walls.
+
+### Phase 5B acceptance
+- User accepted version 0.5.2 after testing. All eight automated checks
+  passed. Keep existing broader multiplayer/load and crash-consistency
+  limitations tracked. Commit locally; user retains control of push.
+- Next: 5C terrain-aware stairs and retaining walls.

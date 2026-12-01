@@ -13,7 +13,7 @@ public final class RoadStore {
         var registry = new ProjectRegistry();
         if (!Files.exists(file)) return registry;
         try (var in = new DataInputStream(Files.newInputStream(file))) {
-            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5)throw new IOException("Unsupported road data version");
+            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5&&version!=6)throw new IOException("Unsupported road data version");
             for (int n = count(in, 10000); n > 0; n--) {
                 UUID id = UUID.fromString(in.readUTF()), owner = UUID.fromString(in.readUTF());
                 String name = in.readUTF();
@@ -30,9 +30,10 @@ public final class RoadStore {
                     route.add(new RoadPlanner.Point(in.readInt(),in.readInt(),in.readInt()));
                 // Interrupted survey can be retried free; route was not approved yet.
                 if (status == ProjectStatus.SURVEYING) { status = ProjectStatus.PLANNING; route.clear(); }
-                var road=RoadProject.restore(id,owner,name,markers,status,retry,route);
+                var road=RoadProject.restore(id,owner,name,markers,status,retry,route);road.restoreLighting(false);
                 if(version>=2) {
                     var style=RoadStyle.valueOf(in.readUTF());var grading=GradingMode.valueOf(in.readUTF());
+                    if(version>=6)road.restoreLighting(in.readBoolean());
                     var plan=in.readBoolean()?readPlan(in):null;
                     road.restorePlanning(style,grading,status==ProjectStatus.PLANNING?null:plan);
                 }
@@ -118,7 +119,7 @@ public final class RoadStore {
         Path tmp = Files.createTempFile(file.getParent(),"roads-", ".tmp");
         try {
             try (var out = new DataOutputStream(Files.newOutputStream(tmp))) {
-                out.writeInt(5); out.writeInt(registry.all().size());
+                out.writeInt(6); out.writeInt(registry.all().size());
                 for (var project : registry.all()) {
                     var road = (RoadProject)project;
                     out.writeUTF(road.id().toString()); out.writeUTF(road.owner().toString());
@@ -129,7 +130,7 @@ public final class RoadStore {
                     }
                     out.writeInt(road.route().size());
                     for (var p : road.route()) { out.writeInt(p.x()); out.writeInt(p.y()); out.writeInt(p.z()); }
-                    out.writeUTF(road.style().name());out.writeUTF(road.grading().name());
+                    out.writeUTF(road.style().name());out.writeUTF(road.grading().name());out.writeBoolean(road.lighting());
                     out.writeBoolean(road.constructionPlan().isPresent());
                     if(road.constructionPlan().isPresent())writePlan(out,road.constructionPlan().get());
                     out.writeBoolean(road.work().isPresent());

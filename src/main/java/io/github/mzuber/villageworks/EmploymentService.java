@@ -102,6 +102,22 @@ final class EmploymentService {
         requireData();if(employed(v))return 0;
         return data.projectCamp(p.getUUID(),road.id()).filter(c->data.atCamp(c.id()).stream().anyMatch(w->!w.deceased())).isPresent()?recruitmentFee:0;
     }
+    Predicate<BlockPos> campReserved(ServerLevel level){
+        var cells=new HashSet<Long>();String dim=CampWorld.dimension(level);
+        if(data!=null){
+            for(var camp:data.camps())if(camp.site()!=null&&camp.site().dimension().equals(dim)){
+                var site=camp.site();
+                for(var t:CampLayout.layout(site.generatedMarker(),data.atCamp(camp.id()).stream().map(WorkerRecord::placement).toList()))
+                    cells.add(key(site.x()+t.x(),site.z()+t.z()));
+                for(var worker:data.atCamp(camp.id())){var entry=CampLayout.entrance(worker.placement());cells.add(key(site.x()+entry.x(),site.z()+entry.z()));}
+            }
+            for(var journey:data.journeys())if(journey.target().dimension().equals(dim)){
+                var site=journey.target();for(var t:CampLayout.layout(false,journey.tents().values()))cells.add(key(site.x()+t.x(),site.z()+t.z()));
+                for(var placement:journey.tents().values()){var entry=CampLayout.entrance(placement);cells.add(key(site.x()+entry.x(),site.z()+entry.z()));}
+            }
+        }
+        return p->cells.contains(key(p.getX(),p.getZ()));
+    }
     private Predicate<BlockPos> reserved(ProjectRegistry roads,ServerLevel level){
         var cells=new HashSet<Long>();String dim=CampWorld.dimension(level);
         for(var project:roads.all())if(project instanceof RoadProject road&&!road.markers().isEmpty()&&road.markers().getFirst().dimension().equals(dim)){

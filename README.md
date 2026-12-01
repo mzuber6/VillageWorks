@@ -3,6 +3,49 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 5B — roadside lighting preview (0.5.2)
+
+Replace the previous JAR on client and server with
+`build/libs/village-works-0.5.2-phase5b-preview.jar`. Back up your test
+world: road data v6 reads v1–v5, and employment remains v3. Existing paid
+jobs, completed roads and saved plans are unchanged. New road projects
+default to lighting on; old projects migrate with lights off to avoid
+unexpected additional tasks. Enable lighting on an editable old road if
+desired (no new survey fee). Paid construction stays locked.
+
+### Test checklist
+
+1. Survey a 35–65 block road. Open **Construction planning → Design** and
+   use **Lights: ON/OFF**. Toggle off and on; road geometry and survey fee
+   should remain unchanged. Estimate shows the number of planned light
+   posts and skipped unsafe sites, and material quantities include one
+   birch fence and one torch per light. Default labor is three units per
+   light (two for fence, one for torch).
+2. Show preview: gold elevated particles mark lights. Posts are outside
+   the road edge, approximately every 16 blocks on alternating sides,
+   using nearby safe sites. Roads shorter than eight blocks may get
+   one light if long enough and a safe location fits. Protected,
+   unsupported, unloaded or reserved positions are skipped, not fatal.
+3. Optional: use the existing Creative instant test-build/undo command
+   to inspect the finished road and lamps before commissioning.
+4. Commission physical construction with one or more workers. Supply
+   birch fences and torches, along with road materials. The fence is
+   placed before its torch. Try withholding torches: workers should
+   continue road construction and fence placement, then finish lights
+   when supplied. Verify real illumination at night and no extra
+   consumed material. Stop/restart while only some posts are complete;
+   progress and cargo persist.
+5. Try nearby trees, other road plans/markers and camps. At planning,
+   unsafe lamp locations should be skipped. If a planned light site
+   changes after construction is paid, the normal protected-block
+   validation blocks work rather than overwriting it; clear the
+   obstruction and resume. No automatic grading of lamp foundations.
+
+The user accepted 0.5.2 after in-game testing. Broader multiplayer and
+load validation remain outstanding. Retrofitting completed
+roads, custom lamp designs, walls/stairs and intersections are later
+Phase 5 work.
+
 ## Phase 5A — multiworker construction preview (0.5.1)
 
 Replace the previous mod with `build/libs/village-works-0.5.1-phase5a-preview.jar`

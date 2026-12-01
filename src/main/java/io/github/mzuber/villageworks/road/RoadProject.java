@@ -7,6 +7,10 @@ public final class RoadProject extends AbstractProject {
     private RoadStyle style=RoadStyle.COUNTRY_TRAIL;
     private GradingMode grading=GradingMode.MINIMAL;
     private ConstructionPlan constructionPlan;
+    private boolean lighting=true;
+    public boolean lighting(){return lighting;}
+    public void configureLighting(boolean enabled){requireEditable();if(lighting!=enabled){lighting=enabled;constructionPlan=null;}}
+    public void restoreLighting(boolean enabled){lighting=enabled;}
     private RoadConstruction work;
     public Optional<RoadConstruction> work(){return Optional.ofNullable(work);}
     public void commissionConstruction(UUID worker,int fee){
