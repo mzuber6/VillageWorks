@@ -795,3 +795,55 @@ short trench for clearance. Phase 5D covers this case.
   saplings delivered through normal camp supplies. Creative test build
   validates and includes the same tree operations in its undo snapshot.
   Road data v8 stores the proposal toggle and reads earlier versions.
+
+### Phase 5E — custom road material palettes (0.5.5)
+
+- Edit surface and edge weights separately in the Design menu. An empty
+  mix uses the style's built-in distribution for that part of the road.
+- Server validates a fixed allowlist of eight paving materials and weights
+  from 0 to 100. Mixes use each coordinate's seeded hash and relative
+  weights. Estimates count exact planned blocks; percentages describe the
+  mix and can vary on short roads.
+- Survey preflight, tree-aware replanning, previews, Creative test builds,
+  and physical jobs use the selected materials. Palette edits keep the
+  surveyed route and refresh the estimate. Paid plans lock their tasks.
+- Road data v9 persists both mixes. Earlier saves use existing style
+  defaults. Regression covers default output, deterministic mixes, edge
+  placement, materials, persistence, validation and paid plan locking.
+
+### Phase 5F — maintenance and resurfacing (0.5.6)
+
+- Completed roads retain a durable construction footprint. Scan loaded
+  blocks for damage and quote work for the whole road or a section.
+  Repairs restore recorded paving and fixed features. Resurfacing applies
+  one permitted paving material within the selected area.
+- Reuse construction commissioning, camp supplies, preview, crew claims
+  and task persistence. Skip conflicts and preserve intact blocks.
+  Paid progress is fixed across save/reload. Record executed resurfacing
+  in the durable footprint even when the remainder is cancelled.
+- Road data v10 stores the baseline alongside an active maintenance plan.
+  Regression covers damage, conflicts, fixtures, section selection,
+  staged discard, reload, and partial resurfacing cancellation.
+
+### Phase 5G — extensions and intersections (0.5.7)
+
+- Completed waypoint rods can anchor linked extension projects. Each
+  extension copies the design defaults, keeps its first waypoint linked
+  and has its own survey and construction quote.
+- Surveys reserve other road footprints and use intact completed paving as
+  a level, task-free crossing surface. Marker and fixture columns stay
+  reserved. Crossing cells retain original ownership and are checked again
+  before construction payment.
+- Road data v11 stores parent links and shared cells. Regression covers
+  crossing an existing custom material, refusing damaged or active roads,
+  shared ownership when another road crosses, and linked project reload.
+
+#### Phase 5G follow-up — reuse completed roads (0.5.7.1)
+
+- Compare the direct survey with a candidate that favors existing paving.
+  Rank buildable plans by walk length, new paving and canopy cuts so a
+  modest detour can reduce construction. Routes can join and leave a
+  completed road between waypoints.
+- Use the existing width while following shared paving. New approaches
+  still use the chosen road width. Shared cells retain their original
+  grade and carry no build tasks. Resurvey to update a saved centerline.

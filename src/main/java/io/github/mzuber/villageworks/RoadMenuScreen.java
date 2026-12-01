@@ -14,6 +14,12 @@ final class RoadMenuScreen extends Screen {
     private int scroll;
     private EditBox input;
     RoadMenuScreen(RoadMenuPayload data){super(Component.literal(data.title()));this.data=data;}
+    RoadMenuScreen preservePaletteScroll(RoadMenuPayload next){
+        var screen=new RoadMenuScreen(next);
+        if(data.mode().equals("palette")&&next.mode().equals("palette")&&data.title().equals(next.title()))
+            screen.scroll=scroll;
+        return screen;
+    }
     private int left(){return Math.max(8,width/2-220);}
     private int right(){return Math.min(width-8,width/2+220);}
     private int bottom(){return height-8;}
@@ -28,6 +34,7 @@ final class RoadMenuScreen extends Screen {
         }
     }
     @Override protected void init(){
+        scroll=Math.min(scroll,Math.max(0,data.rows().size()-visible()));
         int l=left()+10,r=right()-10,w=(r-l-6)/2;
         if(data.mode().equals("register")){
             input=addRenderableWidget(new EditBox(font,l,63,r-l-100,20,Component.literal("Road name")));

@@ -7,7 +7,12 @@ import static io.github.mzuber.villageworks.road.ConstructionPlan.*;
 public final class ConstructionPlanner {
     public enum BlockKind { AIR, VEGETATION, NATURAL, PROTECTED, FLUID }
     public record Block(String id,BlockKind kind) {}
+    public record Junction(int y,RoadMaterial material) {
+        public boolean shareable(){return material!=null;}
+    }
     public interface Terrain {
+        default boolean hasShareableJunctions(){return false;}
+        default Junction junction(int x,int z){return null;}
         /** Empty when the chunk is not loaded. Returns first air above the surface. */
         OptionalInt height(int x,int z);
         Block block(int x,int y,int z);
@@ -26,6 +31,10 @@ public final class ConstructionPlanner {
 
     public ConstructionPlan plan(UUID seed,List<RoadPlanner.Point> route,List<RoadMarker> markers,
                                  RoadStyle style,GradingMode mode,Terrain terrain) {
+        return plan(seed,route,markers,style,mode,terrain,RoadPalette.DEFAULT);
+    }
+    public ConstructionPlan plan(UUID seed,List<RoadPlanner.Point> route,List<RoadMarker> markers,
+                                 RoadStyle style,GradingMode mode,Terrain terrain,RoadPalette palette) {
         var markerColumns=new HashSet<Column>();
         for(var m:markers)markerColumns.add(new Column(m.x(),m.z()));
         if(route.isEmpty())return new ConstructionPlan(List.of());
@@ -33,8 +42,8 @@ public final class ConstructionPlanner {
         var optimized=optimize(seed,route,markerColumns,style,mode,sampled);
         var footprint=new LinkedHashMap<Column,Target>();
         for(int i=0;i<optimized.size();i++){
-            var slice=slice(seed,route,optimized.get(i),i,style);
-            if(i>0)connection(seed,route,optimized.get(i-1),optimized.get(i),i,style).forEach((c,t)->put(footprint,c,t));
+            var slice=slice(seed,route,optimized.get(i),i,style,sampled);
+            if(i>0)connection(seed,route,optimized.get(i-1),optimized.get(i),i,style,sampled).forEach((c,t)->put(footprint,c,t));
             slice.forEach((c,t)->put(footprint,c,t));
         }
         if(footprint.size()>100000)throw new IllegalArgumentException("Road footprint exceeds planning limit");
@@ -42,7 +51,7 @@ public final class ConstructionPlanner {
         int tasks=0;
         for(var entry:footprint.entrySet()) {
             var c=entry.getKey();var t=entry.getValue();
-            RoadMaterial material=style.material(t.edge,Math.floorMod(hash(seed,c.x,c.z),100));
+            RoadMaterial material=palette.material(style,t.edge,hash(seed,c.x,c.z));
             var cell=planCell(c,t,material,mode,sampled,markerColumns.contains(c));
             tasks+=cell.tasks().size();
             if(tasks>250000)throw new IllegalArgumentException("Road exceeds the planning operation budget; split it into shorter projects.");
@@ -61,23 +70,26 @@ public final class ConstructionPlanner {
         for(var marker:markers)reserved.add(new Column(marker.x(),marker.z()));
         var sampled=new CachedTerrain(terrain);
         var cache=new HashMap<Evaluation,Long>();
-        record Cross(RoadPlanner.Point point,Axis normal){}
+        record Cross(RoadPlanner.Point point,Axis normal,int width){}
         var crosses=new HashMap<Cross,Long>();
         return (previous,from,to)->{
             if(cache.size()>200000)cache.clear();
             if(crosses.size()>100000)crosses.clear();
-            int w=style.maxWidth;
+            var fromShared=shared(sampled,from);
+            var toShared=shared(sampled,to);
+            if(existingConnection(sampled,from,to))return 0;
+            int aw=fromShared?1:style.maxWidth,bw=toShared?1:style.maxWidth;
             var incoming=new Axis(-(to.z()-from.z()),to.x()-from.x());
             var turn=previous==null?incoming:new Axis(-Integer.signum(to.z()-previous.z()),Integer.signum(to.x()-previous.x()));
             if(turn.x==0&&turn.z==0)turn=incoming;
             var a=turn;var b=incoming;
-            long first=crosses.computeIfAbsent(new Cross(from,a),key->surveySlice(from,a,w,mode,sampled,reserved,cache));
-            long second=crosses.computeIfAbsent(new Cross(to,b),key->surveySlice(to,b,w,mode,sampled,reserved,cache));
+            long first=crosses.computeIfAbsent(new Cross(from,a,aw),key->surveySlice(from,a,aw,mode,sampled,reserved,cache));
+            long second=crosses.computeIfAbsent(new Cross(to,b,bw),key->surveySlice(to,b,bw,mode,sampled,reserved,cache));
             long total=first+second;
             // Intermediate cells between lanes must also fit. For grading modes,
             // consider the same nearby grade alternatives used in the slices.
-            for(int offset=low(w);offset<=high(w);offset++){
-                var f=lane(from,a,offset);var t=lane(to,b,offset);
+            for(int offset=low(bw);offset<=high(bw);offset++){
+                var f=lane(from,a,Math.clamp(offset,low(aw),high(aw)));var t=lane(to,b,offset);
                 int x=f.x,z=f.z;
                 while(x!=t.x||z!=t.z){
                     if(x!=t.x)x+=Integer.signum(t.x-x);
@@ -127,16 +139,28 @@ public final class ConstructionPlanner {
     private static Target target(int y,int offset,int w,int connector){
         return new Target(y,offset,offset!=0&&(offset==low(w)||offset==high(w)),Math.abs(offset)*2+connector);
     }
-    private static Map<Column,Target> slice(UUID seed,List<RoadPlanner.Point> route,RoadPlanner.Point point,int i,RoadStyle style){
-        var result=new LinkedHashMap<Column,Target>();var n=normal(route,i);int w=width(seed,style,i);
+    private static boolean shared(Terrain terrain,RoadPlanner.Point point){
+        var junction=terrain.junction(point.x(),point.z());
+        return junction!=null&&junction.shareable()&&junction.y()==point.y();
+    }
+    private static boolean existingConnection(Terrain terrain,RoadPlanner.Point a,RoadPlanner.Point b){
+        if(!shared(terrain,a)||!shared(terrain,b))return false;
+        int dx=Math.abs(a.x()-b.x()),dz=Math.abs(a.z()-b.z());
+        if(dx+dz<=1)return true;
+        return dx==1&&dz==1&&(shared(terrain,new RoadPlanner.Point(a.x(),a.y(),b.z()))||
+            shared(terrain,new RoadPlanner.Point(b.x(),b.y(),a.z())));
+    }
+    private static Map<Column,Target> slice(UUID seed,List<RoadPlanner.Point> route,RoadPlanner.Point point,int i,RoadStyle style,Terrain terrain){
+        var result=new LinkedHashMap<Column,Target>();var n=normal(route,i);int w=shared(terrain,point)?1:width(seed,style,i);
         for(int k=low(w);k<=high(w);k++)put(result,lane(point,n,k),target(point.y(),k,w,0));
         return result;
     }
     /** Connect corresponding lanes across shifted, diagonal and turning slices. */
-    private static Map<Column,Target> connection(UUID seed,List<RoadPlanner.Point> route,RoadPlanner.Point a,RoadPlanner.Point b,int i,RoadStyle style){
+    private static Map<Column,Target> connection(UUID seed,List<RoadPlanner.Point> route,RoadPlanner.Point a,RoadPlanner.Point b,int i,RoadStyle style,Terrain terrain){
         var result=new LinkedHashMap<Column,Target>();
+        if(existingConnection(terrain,a,b))return result;
         var prev=normal(route,i-1);var next=normal(route,i);
-        int aw=width(seed,style,i-1),bw=width(seed,style,i);
+        int aw=shared(terrain,a)?1:width(seed,style,i-1),bw=shared(terrain,b)?1:width(seed,style,i);
         for(int k=low(bw);k<=high(bw);k++){
             var from=lane(a,prev,Math.max(low(aw),Math.min(high(aw),k)));var to=lane(b,next,k);
             int x=from.x,z=from.z;
@@ -159,7 +183,7 @@ public final class ConstructionPlanner {
         int size=route.size();
         boolean[] anchors=new boolean[size];
         for(int i=0;i<size;i++){
-            var p=route.get(i);anchors[i]=i==0||i==size-1||markers.contains(new Column(p.x(),p.z()));
+            var p=route.get(i);anchors[i]=i==0||i==size-1||markers.contains(new Column(p.x(),p.z()))||shared(terrain,p);
         }
         int[] reference=new int[size],linearGrade=new int[size];
         int start=0,end=0;
@@ -187,8 +211,8 @@ public final class ConstructionPlanner {
             for(int i=0;i<size&&direct;i++){
                 var cache=new HashMap<Evaluation,Long>();
                 if(mode!=GradingMode.MINIMAL&&baseline.get(i).y()!=route.get(i).y()){direct=false;break;}
-                if(score(slice(seed,route,baseline.get(i),i,style),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
-                if(i>0&&score(connection(seed,route,baseline.get(i-1),baseline.get(i),i,style),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
+                if(score(slice(seed,route,baseline.get(i),i,style,terrain),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
+                if(i>0&&score(connection(seed,route,baseline.get(i-1),baseline.get(i),i,style,terrain),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
             }
             if(direct)return baseline;
         }
@@ -221,7 +245,7 @@ public final class ConstructionPlanner {
             var cache=new HashMap<Evaluation,Long>();
             var current=new ArrayList<State>();
             for(var point:candidates){
-                long local=score(slice(seed,route,point,i,style),mode,terrain,markers,cache);
+                long local=score(slice(seed,route,point,i,style,terrain),mode,terrain,markers,cache);
                 local+=3L*(Math.abs(point.x()-original.x())+Math.abs(point.z()-original.z()));
                 if(mode!=GradingMode.MINIMAL)local+=2L*Math.abs(point.y()-reference[i]);
                 if(i==0){current.add(new State(point,local,null));continue;}
@@ -233,7 +257,7 @@ public final class ConstructionPlanner {
                     long cost=old.cost+local+((dx>1||dz>1)?18:0)
                         +(mode==GradingMode.MINIMAL?0:16L*dy);
                     if(cost>=best)continue;
-                    cost+=score(connection(seed,route,a,point,i,style),mode,terrain,markers,cache);
+                    cost+=score(connection(seed,route,a,point,i,style,terrain),mode,terrain,markers,cache);
                     // Penalize deviations in heading, including sudden side shifts.
                     var prior=route.get(i-1);
                     cost+=5L*(Math.abs((point.x()-original.x())-(a.x()-prior.x()))+
@@ -270,7 +294,7 @@ public final class ConstructionPlanner {
             var c=e.getKey();var t=e.getValue();
             result+=cache.computeIfAbsent(new Evaluation(c,t.y),key->{
                 var cell=planCell(c,t,RoadMaterial.DIRT_PATH,mode,terrain,markers.contains(c));
-                if(cell.status()==Status.MARKER)return 0L;
+                if(cell.status()==Status.MARKER||cell.status()==Status.SHARED)return 0L;
                 if(cell.status()!=Status.READY)return BLOCKED_COST;
                 // Unnecessary cuts leave a trench. Filling isolated dips is cheaper,
                 // while repeated fill still loses to following a natural terrace.
@@ -295,6 +319,8 @@ public final class ConstructionPlanner {
             if(blocks.size()>200000)blocks.clear();
             return blocks.computeIfAbsent(new Position(x,y,z),p->source.block(p.x,p.y,p.z));
         }
+        public boolean hasShareableJunctions(){return source.hasShareableJunctions();}
+        public Junction junction(int x,int z){return source.junction(x,z);}
         public int minY(){return source.minY();}public int maxY(){return source.maxY();}
     }
     private static void put(Map<Column,Target> map,Column c,Target t){
@@ -310,6 +336,12 @@ public final class ConstructionPlanner {
         int current=height.getAsInt();
         if(marker)return cell(c,current,material,Status.MARKER,"Registered marker reserved",List.of());
         int desired=mode==GradingMode.MINIMAL?current:t.y;
+        var junction=terrain.junction(c.x,c.z);
+        if(junction!=null){
+            if(junction.shareable()&&desired==junction.y())
+                return cell(c,desired,junction.material(),Status.SHARED,"Existing road surface",List.of());
+            return cell(c,desired,material,Status.BLOCKED,"Existing road or fixture cannot be shared at this grade",List.of());
+        }
         if(desired<=terrain.minY()||desired>=terrain.maxY())
             return cell(c,t.y,material,Status.BLOCKED,"Road grade outside world bounds",List.of());
         if(mode!=GradingMode.EXTENSIVE && Math.abs(current-t.y)>(mode==GradingMode.MINIMAL?1:mode.limit))

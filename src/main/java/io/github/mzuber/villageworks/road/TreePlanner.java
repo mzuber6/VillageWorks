@@ -176,6 +176,7 @@ public final class TreePlanner {
             }
             public boolean sturdy(int x,int y,int z){return !removed.contains(new Position(x,y,z))&&terrain.sturdy(x,y,z);}
             public boolean naturalLeaf(int x,int y,int z){return !removed.contains(new Position(x,y,z))&&terrain.naturalLeaf(x,y,z);}
+            public ConstructionPlanner.Junction junction(int x,int z){return terrain.junction(x,z);}
             public int minY(){return terrain.minY();}
             public int maxY(){return terrain.maxY();}
         };

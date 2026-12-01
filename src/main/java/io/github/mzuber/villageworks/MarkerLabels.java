@@ -61,7 +61,7 @@ final class MarkerLabels {
                     if(!m.dimension().equals(dim)||p.distanceToSqr(m.x()+.5,m.y()+.5,m.z()+.5)>32*32)continue;
                     var pos=new BlockPos(m.x(),m.y(),m.z());
                     if(p.level().hasChunkAt(pos)&&p.level().getBlockState(pos).getBlock() instanceof LightningRodBlock)
-                        wanted.put(m,road.name()+" - "+(i+1));
+                        wanted.putIfAbsent(m,road.name()+" - "+(i+1));
                 }
             }
             for(var entry:campLabels.entrySet()){

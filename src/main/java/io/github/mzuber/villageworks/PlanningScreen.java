@@ -45,7 +45,7 @@ final class PlanningScreen extends Screen {
                 String label=(grade.name().equals(data.grading())?"✓ ":"")+grade.label;
                 button(label,l+half+8,y,half,step-2,()->command("vw grading "+grade.name()),!grade.name().equals(data.grading()));y+=step;
             }
-            button("Lights: "+(data.lighting()?"ON":"OFF"),l+half+8,y,half,step-2,()->command("vw lighting "+!data.lighting()),true);
+            button("Material palettes",l+half+8,y,half,step-2,()->command("vw palettes"),true);
         }else if(tab==1){
             int y=contentTop()+13,step=Math.max(16,Math.min(24,(contentBottom()-y)/4));
             button("Lights: "+(data.lighting()?"ON":"OFF"),l,y,r-l,step-2,()->command("vw lighting "+!data.lighting()),true);

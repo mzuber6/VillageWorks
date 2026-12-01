@@ -5,11 +5,11 @@ import java.util.*;
 public record ConstructionPlan(List<Cell> cells) {
     public ConstructionPlan {cells=List.copyOf(cells);}
     public enum Kind {
-        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1), SLAB(4), RETAIN_CUT(4), RETAIN_FILL(4), FELL_LOG(4), TRIM_LEAF(1), PLANT_SAPLING(2);
+        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1), SLAB(4), RETAIN_CUT(4), RETAIN_FILL(4), FELL_LOG(4), TRIM_LEAF(1), PLANT_SAPLING(2), MAINTAIN(2);
         public boolean clearingTree(){return this==FELL_LOG||this==TRIM_LEAF;}
         public final int units; Kind(int units){this.units=units;}
     }
-    public enum Status { READY, MARKER, BLOCKED, UNLOADED }
+    public enum Status { READY, MARKER, BLOCKED, UNLOADED, SHARED }
     /** Expected input and output block identifiers are retained for future execution validation. */
     public record Task(Kind kind,int x,int y,int z,String expected,String result,String supply) {}
     public record Cell(int x,int y,int z,RoadMaterial material,Status status,String reason,List<Task> tasks) {

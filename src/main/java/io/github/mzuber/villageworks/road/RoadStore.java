@@ -13,7 +13,7 @@ public final class RoadStore {
         var registry = new ProjectRegistry();
         if (!Files.exists(file)) return registry;
         try (var in = new DataInputStream(Files.newInputStream(file))) {
-            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)throw new IOException("Unsupported road data version");
+            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11)throw new IOException("Unsupported road data version");
             for (int n = count(in, 10000); n > 0; n--) {
                 UUID id = UUID.fromString(in.readUTF()), owner = UUID.fromString(in.readUTF());
                 String name = in.readUTF();
@@ -36,9 +36,12 @@ public final class RoadStore {
                     if(version>=6)road.restoreLighting(in.readBoolean());
                     if(version>=7)road.restoreGradeFeatures(in.readBoolean(),in.readBoolean());
                     if(version>=8)road.restoreTreeClearing(in.readBoolean());
+                    if(version>=9)road.restorePalette(new RoadPalette(readWeights(in),readWeights(in)));
                     var plan=in.readBoolean()?readPlan(in):null;
                     road.restorePlanning(style,grading,status==ProjectStatus.PLANNING?null:plan);
                 }
+                if(version>=11&&in.readBoolean())road.restoreParent(UUID.fromString(in.readUTF()));
+                if(version>=10&&in.readBoolean())road.restoreMaintenance(readPlan(in));
                 if(version>=4&&in.readBoolean()){
                     var plan=road.constructionPlan().orElseThrow(()->new IOException("Work has no plan"));
                     if(version==4){
@@ -88,6 +91,21 @@ public final class RoadStore {
     private static void writeCargo(DataOutputStream out,Map<String,Integer> cargo)throws IOException{
         out.writeInt(cargo.size());for(var e:cargo.entrySet()){out.writeUTF(e.getKey());out.writeInt(e.getValue());}
     }
+    private static Map<RoadMaterial,Integer> readWeights(DataInputStream in)throws IOException{
+        var weights=new EnumMap<RoadMaterial,Integer>(RoadMaterial.class);
+        for(int n=count(in,RoadPalette.MATERIALS.size());n>0;n--){
+            var material=RoadMaterial.valueOf(in.readUTF());int weight=in.readInt();
+            if(!RoadPalette.MATERIALS.contains(material)||weight<1||weight>100||weights.putIfAbsent(material,weight)!=null)
+                throw new IOException("Invalid saved road palette");
+        }
+        return weights;
+    }
+    private static void writeWeights(DataOutputStream out,Map<RoadMaterial,Integer> weights)throws IOException{
+        out.writeInt(weights.size());
+        for(var entry:weights.entrySet()){
+            out.writeUTF(entry.getKey().name());out.writeInt(entry.getValue());
+        }
+    }
     private static ConstructionPlan readPlan(DataInputStream in)throws IOException {
         var cells=new ArrayList<ConstructionPlan.Cell>();
         for(int n=count(in,100000);n>0;n--){
@@ -121,7 +139,7 @@ public final class RoadStore {
         Path tmp = Files.createTempFile(file.getParent(),"roads-", ".tmp");
         try {
             try (var out = new DataOutputStream(Files.newOutputStream(tmp))) {
-                out.writeInt(8); out.writeInt(registry.all().size());
+                out.writeInt(11); out.writeInt(registry.all().size());
                 for (var project : registry.all()) {
                     var road = (RoadProject)project;
                     out.writeUTF(road.id().toString()); out.writeUTF(road.owner().toString());
@@ -133,8 +151,13 @@ public final class RoadStore {
                     out.writeInt(road.route().size());
                     for (var p : road.route()) { out.writeInt(p.x()); out.writeInt(p.y()); out.writeInt(p.z()); }
                     out.writeUTF(road.style().name());out.writeUTF(road.grading().name());out.writeBoolean(road.lighting());out.writeBoolean(road.slabs());out.writeBoolean(road.walls());out.writeBoolean(road.treeClearing());
+                    writeWeights(out,road.palette().surface());writeWeights(out,road.palette().edge());
                     out.writeBoolean(road.constructionPlan().isPresent());
                     if(road.constructionPlan().isPresent())writePlan(out,road.constructionPlan().get());
+                    out.writeBoolean(road.parentRoad().isPresent());
+                    if(road.parentRoad().isPresent())out.writeUTF(road.parentRoad().orElseThrow().toString());
+                    out.writeBoolean(road.maintaining());
+                    if(road.maintaining())writePlan(out,road.maintenanceBaseline().orElseThrow());
                     out.writeBoolean(road.work().isPresent());
                     if(road.work().isPresent()){
                         var work=road.work().get();out.writeInt(work.fee());out.writeInt(work.size());

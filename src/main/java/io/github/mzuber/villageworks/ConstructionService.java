@@ -146,8 +146,10 @@ final class ConstructionService {
         if(employment.campReserved(level).test(pos))return true;
         String dim=CampWorld.dimension(level);
         for(var project:roads.all())if(project instanceof RoadProject other&&!other.id().equals(road.id())&&!other.markers().isEmpty()&&other.markers().getFirst().dimension().equals(dim)){
-            if(other.route().stream().anyMatch(p->p.x()==pos.getX()&&p.z()==pos.getZ())||
-                other.constructionPlan().map(p->p.cells().stream().anyMatch(c->c.x()==pos.getX()&&c.z()==pos.getZ())).orElse(false))return true;
+            boolean occupied=other.footprint().map(plan->plan.cells().stream().anyMatch(c->
+                c.status()==ConstructionPlan.Status.READY&&c.x()==pos.getX()&&c.z()==pos.getZ()))
+                .orElseGet(()->other.route().stream().anyMatch(p->p.x()==pos.getX()&&p.z()==pos.getZ()));
+            if(occupied)return true;
         }
         return false;
     }
@@ -155,6 +157,14 @@ final class ConstructionService {
         if(current.hasBlockEntity()||current.getBlock() instanceof LightningRodBlock||markerConflict(roads,CampWorld.dimension(level),pos))return "Protected block/marker at "+pos.toShortString();
         if(!id(current).equals(t.expected())&&!id(current).equals(t.result()))return "Terrain changed at "+pos.toShortString()+" (expected "+t.expected()+")";
         var terrain=new PlanningTerrain(level);
+        if(t.kind()==ConstructionPlan.Kind.MAINTAIN){
+            if(featureConflict(level,roads,road,employment,pos))return "Maintenance overlaps another project or camp";
+            if(id(current).equals(t.result()))return null;
+            var result=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(t.result())).orElseThrow().defaultBlockState();
+            if(!result.canSurvive(level,pos))return "Missing support for road repair";
+            if(!t.result().equals("minecraft:torch")&&level.getBlockState(pos.below()).isAir())return "Missing foundation below road repair";
+            return null;
+        }
         if(cell.material()==RoadMaterial.TREE_WORK){
             if(featureConflict(level,roads,road,employment,pos))return "Tree work overlaps another project or camp";
             if(id(current).equals(t.result()))return null;
@@ -191,7 +201,7 @@ final class ConstructionService {
             for(var project:roads.all())if(project instanceof RoadProject other&&!other.id().equals(road.id())&&!other.markers().isEmpty()&&other.markers().getFirst().dimension().equals(dim)){
                 if(other.markers().stream().anyMatch(m->Math.max(Math.abs(m.x()-pos.getX()),Math.abs(m.z()-pos.getZ()))<=1)||
                    other.route().stream().anyMatch(m->Math.max(Math.abs(m.x()-pos.getX()),Math.abs(m.z()-pos.getZ()))<=1)||
-                   other.constructionPlan().map(plan->plan.cells().stream().anyMatch(c->Math.max(Math.abs(c.x()-pos.getX()),Math.abs(c.z()-pos.getZ()))<=1)).orElse(false))return "Another road is too close to planned light";
+                   other.footprint().map(plan->plan.cells().stream().anyMatch(c->Math.max(Math.abs(c.x()-pos.getX()),Math.abs(c.z()-pos.getZ()))<=1)).orElse(false))return "Another road is too close to planned light";
             }
             if(!terrain.sturdy(cell.x(),cell.y()-1,cell.z()))return "Missing lamp foundation";
             for(int y=cell.y();y<=cell.y()+1;y++){
@@ -207,6 +217,7 @@ final class ConstructionService {
             }else return "Invalid light task";
             return null;
         }
+        if(featureConflict(level,roads,road,employment,pos))return "Road task overlaps another project or camp";
         var kind=terrain.block(pos.getX(),pos.getY(),pos.getZ()).kind();
         if(!id(current).equals(t.result())){
             if(t.kind()==ConstructionPlan.Kind.CLEAR&&kind!=ConstructionPlanner.BlockKind.VEGETATION)return "Protected vegetation";
@@ -249,7 +260,7 @@ final class ConstructionService {
         }
         var tool=tool(task);
         var drops=new TreeMap<String,Integer>();
-        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR||task.kind()==ConstructionPlan.Kind.RETAIN_CUT||task.kind().clearingTree()){
+        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR||task.kind()==ConstructionPlan.Kind.RETAIN_CUT||task.kind().clearingTree()||task.kind()==ConstructionPlan.Kind.MAINTAIN&&!current.isAir()){
             for(var stack:Block.getDrops(current,level,pos,null,v,tool)){
                 if(stack.isEmpty())continue;
                 if(!plain(stack)){halt(road,work,"Recovered item has unsupported custom data; clear this block manually",save);return;}
@@ -257,7 +268,7 @@ final class ConstructionService {
             }
         }
         var prevSupply=new TreeMap<>(member.supplies());var prevRecovery=new TreeMap<>(member.recovered());int prev=work.done(cellIndex);
-        int flags=(cell.material()==RoadMaterial.ROAD_LIGHT||task.kind().clearingTree())?Block.UPDATE_ALL:FLAGS;
+        int flags=(cell.material()==RoadMaterial.ROAD_LIGHT||task.kind().clearingTree()||task.kind()==ConstructionPlan.Kind.MAINTAIN)?Block.UPDATE_ALL:FLAGS;
         boolean changed=level.setBlock(pos,result,flags);
         if((!changed&&!level.getBlockState(pos).equals(result))||!id(level.getBlockState(pos)).equals(task.result())){
             level.setBlock(pos,current,flags);halt(road,work,"Block placement failed",save);return;
@@ -267,6 +278,7 @@ final class ConstructionService {
             case FELL_LOG -> "Felling tree at ";
             case TRIM_LEAF -> "Clearing branches at ";
             case PLANT_SAPLING -> "Planting replacement at ";
+            case MAINTAIN -> "Maintaining road at ";
             default -> "Building at ";
         };
         member.note(activity+pos.toShortString());
@@ -335,8 +347,11 @@ final class ConstructionService {
         else status(road,work,ProjectStatus.AWAITING_MATERIALS,"All available workers waiting — add supplies or check crew status",save);
     }
     private void finish(MinecraftServer server,RoadProject road,RoadConstruction work,Runnable save){
-        road.continueConstruction();road.complete();work.note("Construction complete");save.run();
-        var owner=server.getPlayerList().getPlayer(road.owner());if(owner!=null)owner.sendSystemMessage(Component.literal("Road complete: "+road.name()));
+        boolean maintenance=road.maintaining();
+        road.continueConstruction();road.complete();work.note("Construction complete");
+        if(maintenance)road.closeMaintenance();
+        save.run();
+        var owner=server.getPlayerList().getPlayer(road.owner());if(owner!=null)owner.sendSystemMessage(Component.literal((maintenance?"Road maintenance complete: ":"Road complete: ")+road.name()));
     }
     private Shift advanceMember(MinecraftServer server,RoadProject road,RoadConstruction work,RoadConstruction.Member member,ConstructionPlan plan,WorkSections sections,ProjectRegistry roads,EmploymentService employment,Predicate<UUID> busy,int count,Runnable save){
         var worker=employment.worker(member.worker());var camp=employment.campFor(member.worker());

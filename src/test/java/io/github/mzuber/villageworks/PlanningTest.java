@@ -167,6 +167,8 @@ public final class PlanningTest {
         check(detour.route().stream().anyMatch(point->Math.abs(point.z())>4));
         check(RoadPlanner.length(detour.route())<42);
         checkTreeClearing();
+        checkMaintenance();
+        checkJunctions();
         var narrowOnly=new Terrain(){
             public OptionalInt height(int x,int z){return OptionalInt.of(64);}
             public Block block(int x,int y,int z){return y<64?DIRT:Math.abs(z)>=2&&y<68?new Block("minecraft:oak_log",BlockKind.PROTECTED):AIR;}
@@ -181,16 +183,33 @@ public final class PlanningTest {
         road.beginSurvey();road.publishSurvey(ROUTE);
         var plan=planner.plan(SEED,ROUTE,road.markers(),road.style(),road.grading(),flat);
         check(plan.count(Status.MARKER)==2);
+        check(plan.equals(planner.plan(SEED,ROUTE,road.markers(),road.style(),road.grading(),flat,RoadPalette.DEFAULT)));
+        var palette=RoadPalette.DEFAULT.withWeight(false,RoadMaterial.COBBLESTONE,25)
+            .withWeight(false,RoadMaterial.STONE_BRICKS,75).withWeight(true,RoadMaterial.BRICKS,100);
         road.setConstructionPlan(plan);
+        road.configurePalette(palette);
+        check(road.constructionPlan().isEmpty()&&road.route().equals(ROUTE));
+        var custom=planner.plan(SEED,ROUTE,road.markers(),road.style(),road.grading(),flat,palette);
+        check(custom.equals(planner.plan(SEED,ROUTE,road.markers(),road.style(),road.grading(),flat,palette)));
+        check(custom.buildable()&&custom.materials().keySet().equals(Set.of("minecraft:cobblestone","minecraft:stone_bricks","minecraft:bricks")));
+        check(custom.materials().get("minecraft:stone_bricks")>custom.materials().get("minecraft:cobblestone"));
+        check(custom.cells().stream().filter(c->c.z()==0).noneMatch(c->c.material()==RoadMaterial.BRICKS));
+        check(palette.reset(true).edge().isEmpty()&&palette.reset(true).surface().equals(palette.surface()));
+        try{palette.withWeight(true,RoadMaterial.ROAD_LIGHT,25);throw new AssertionError("Light accepted as paving");}
+        catch(IllegalArgumentException expected){}
+        road.setConstructionPlan(custom);
         var registry=new ProjectRegistry();registry.register(road);
         var dir=Files.createTempDirectory("vw-phase2");
         var file=dir.resolve("roads.dat");var store=new RoadStore(file);
         try{
             store.save(registry);
             var loaded=(RoadProject)store.load().find(SEED).orElseThrow();
-            check(loaded.style()==RoadStyle.TOWN_ROAD&&loaded.grading()==GradingMode.MODERATE&&loaded.constructionPlan().orElseThrow().equals(plan));
+            check(loaded.style()==RoadStyle.TOWN_ROAD&&loaded.grading()==GradingMode.MODERATE&&loaded.constructionPlan().orElseThrow().equals(custom)&&loaded.palette().equals(palette));
             loaded.configure(RoadStyle.FOOTPATH,GradingMode.MINIMAL);
             check(loaded.constructionPlan().isEmpty()&&loaded.status()==ProjectStatus.READY&&loaded.surveyFee()==3);
+            road.commissionConstruction(UUID.randomUUID(),1);
+            try{road.configurePalette(RoadPalette.DEFAULT);throw new AssertionError("Paid palette is editable");}
+            catch(IllegalStateException expected){}
             // Original Phase 1 file layout, including paid survey and route.
             try(var out=new DataOutputStream(Files.newOutputStream(file))){
                 out.writeInt(1);out.writeInt(1);out.writeUTF(SEED.toString());out.writeUTF(road.owner().toString());
@@ -199,9 +218,135 @@ public final class PlanningTest {
                 out.writeInt(ROUTE.size());for(var p:ROUTE){out.writeInt(p.x());out.writeInt(p.y());out.writeInt(p.z());}
             }
             var legacy=(RoadProject)store.load().find(SEED).orElseThrow();
-            check(legacy.style()==RoadStyle.COUNTRY_TRAIL&&legacy.grading()==GradingMode.MINIMAL&&legacy.surveyFee()==3&&legacy.route().equals(ROUTE));
+            check(legacy.style()==RoadStyle.COUNTRY_TRAIL&&legacy.grading()==GradingMode.MINIMAL&&legacy.surveyFee()==3&&legacy.route().equals(ROUTE)&&legacy.palette().equals(RoadPalette.DEFAULT));
         }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}
         System.out.println("Village Works construction planning checks passed");
+    }
+
+    private static void checkJunctions()throws Exception{
+        var terrain=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(x==15&&y==63)return new Block("minecraft:bricks",BlockKind.PROTECTED);
+                return y<64?DIRT:AIR;
+            }
+        };
+        var crossing=new ConstructionPlan(java.util.stream.IntStream.rangeClosed(-5,5)
+            .mapToObj(z->new Cell(15,64,z,RoadMaterial.BRICKS,Status.READY,"",List.of())).toList());
+        var junctions=new RoadJunctions(terrain);
+        junctions.include(crossing,true);
+        var planner=new ConstructionPlanner();
+        var plan=planner.plan(SEED,ROUTE,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.MINIMAL,junctions);
+        check(plan.buildable()&&plan.count(Status.SHARED)>0);
+        check(plan.cells().stream().filter(c->c.x()==15).allMatch(c->c.status()==Status.SHARED&&c.tasks().isEmpty()));
+        check(!plan.materials().containsKey("minecraft:bricks"));
+        var reserved=new RoadJunctions(terrain);
+        reserved.include(crossing,false);
+        check(!planner.plan(SEED,ROUTE,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.MINIMAL,reserved).buildable());
+        var damaged=new RoadJunctions(terrain);
+        damaged.include(new ConstructionPlan(List.of(new Cell(15,64,0,RoadMaterial.STONE,Status.READY,"",List.of()))),true);
+        check(!damaged.junction(15,0).shareable());
+        var later=new RoadJunctions(terrain);
+        later.include(plan,true);
+        later.include(crossing,true);
+        check(later.junction(15,0).shareable());
+
+        var beach=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(z==0&&y==63)return new Block("minecraft:bricks",BlockKind.PROTECTED);
+                return y<64?DIRT:AIR;
+            }
+        };
+        var beachRoad=new RoadJunctions(beach);
+        beachRoad.include(new ConstructionPlan(java.util.stream.IntStream.rangeClosed(0,30)
+            .mapToObj(x->new Cell(x,64,0,RoadMaterial.BRICKS,Status.READY,"",List.of())).toList()),true);
+        var ends=List.of(new RoadMarker("overworld",0,64,-8),new RoadMarker("overworld",30,64,8));
+        RoadPlanner.Terrain walkable=(x,z)->new RoadPlanner.Surface(64,2);
+        var direct=new RoadPlanner().plan(ends,walkable).orElseThrow();
+        var directPlan=planner.plan(SEED,direct,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,beachRoad);
+        var reused=new SurveyRoutePlanner().plan(SEED,ends,RoadStyle.TOWN_ROAD,GradingMode.MINIMAL,walkable,beachRoad).orElseThrow();
+        check(reused.plan().count(Status.SHARED)>15);
+        check(reused.plan().count(Status.READY)<directPlan.count(Status.READY));
+        check(reused.plan().cells().stream().filter(c->c.x()>=12&&c.x()<=18).allMatch(c->c.status()==Status.SHARED));
+        check(reused.route().getFirst().equals(direct.getFirst())&&reused.route().getLast().equals(direct.getLast()));
+
+        var parent=new RoadProject(UUID.randomUUID(),UUID.randomUUID(),"Parent");
+        var anchor=new RoadMarker("overworld",0,64,0);
+        parent.insertMarker(1,anchor);
+        var extension=new RoadProject(UUID.randomUUID(),parent.owner(),"Extension");
+        extension.insertMarker(1,anchor);
+        extension.linkExtension(parent.id());
+        extension.insertMarker(2,new RoadMarker("overworld",29,64,0));
+        try{extension.removeMarker(1);throw new AssertionError("Removed shared waypoint");}
+        catch(IllegalStateException expected){}
+        extension.beginSurvey();extension.publishSurvey(ROUTE);extension.setConstructionPlan(plan);
+        var registry=new ProjectRegistry();registry.register(parent);registry.register(extension);
+        var dir=Files.createTempDirectory("vw-extension");var file=dir.resolve("roads.dat");
+        try{
+            var store=new RoadStore(file);store.save(registry);
+            var loaded=(RoadProject)store.load().find(extension.id()).orElseThrow();
+            check(loaded.parentRoad().orElseThrow().equals(parent.id())&&loaded.markers().getFirst().equals(anchor));
+            check(loaded.constructionPlan().orElseThrow().equals(plan));
+        }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}
+    }
+
+    private static void checkMaintenance()throws Exception{
+        var road=new RoadProject(UUID.randomUUID(),UUID.randomUUID(),"Maintenance road");
+        road.insertMarker(1,new RoadMarker("overworld",0,64,0));
+        road.insertMarker(2,new RoadMarker("overworld",29,64,0));
+        road.beginSurvey();road.publishSurvey(ROUTE);
+        var footprint=new ConstructionPlan(List.of(
+            new Cell(1,64,0,RoadMaterial.STONE,Status.READY,"",List.of()),
+            new Cell(2,64,0,RoadMaterial.STONE,Status.READY,"",List.of()),
+            new Cell(3,64,0,RoadMaterial.STONE,Status.READY,"",List.of()),
+            new Cell(4,64,0,RoadMaterial.STONE,Status.READY,"",List.of()),
+            new Cell(5,64,0,RoadMaterial.ROAD_LIGHT,Status.READY,"",List.of(
+                new Task(Kind.LIGHT_POST,5,64,0,"minecraft:air","minecraft:birch_fence","minecraft:birch_fence"),
+                new Task(Kind.LIGHT_TORCH,5,65,0,"minecraft:air","minecraft:torch","minecraft:torch")))));
+        road.setConstructionPlan(footprint);
+        road.commissionConstruction(UUID.randomUUID(),1);
+        road.complete();
+
+        var terrain=new Terrain(){
+            public OptionalInt height(int x,int z){return x==4?OptionalInt.empty():OptionalInt.of(64);}
+            public Block block(int x,int y,int z){
+                if(y<63||x==5&&y==63)return DIRT;
+                if(y==63&&x==1)return new Block("minecraft:stone",BlockKind.NATURAL);
+                if(y==63&&x==3)return new Block("minecraft:chest",BlockKind.PROTECTED);
+                return AIR;
+            }
+        };
+        var maintenance=new RoadMaintenance();
+        var repair=maintenance.quote(footprint,terrain,(x,z)->false,i->true,null);
+        check(repair.conflicts()==1&&repair.unloaded()==1&&repair.plan().cells().size()==2);
+        check(repair.plan().materials().equals(Map.of("minecraft:stone",1,"minecraft:birch_fence",1,"minecraft:torch",1)));
+        check(repair.plan().cells().getLast().tasks().getFirst().result().equals("minecraft:birch_fence"));
+        var upgrade=maintenance.quote(footprint,terrain,(x,z)->false,i->i<2,RoadMaterial.BRICKS).plan();
+        check(upgrade.cells().size()==2&&upgrade.materials().equals(Map.of("minecraft:bricks",2)));
+        road.stageMaintenance(repair.plan());
+        road.discardMaintenance();
+        check(road.status()==ProjectStatus.COMPLETED&&road.footprint().orElseThrow().equals(footprint));
+        road.stageMaintenance(upgrade);
+        road.commissionConstruction(UUID.randomUUID(),1);
+        road.work().orElseThrow().advance(0);
+
+        var registry=new ProjectRegistry();
+        registry.register(road);
+        var dir=Files.createTempDirectory("vw-maintenance");
+        var file=dir.resolve("roads.dat");
+        try{
+            var store=new RoadStore(file);
+            store.save(registry);
+            var loaded=(RoadProject)store.load().find(road.id()).orElseThrow();
+            check(loaded.maintaining()&&loaded.footprint().orElseThrow().equals(footprint));
+            check(loaded.work().orElseThrow().done(0)==1&&loaded.work().orElseThrow().done(1)==0);
+            loaded.cancel();
+            loaded.closeMaintenance();
+            check(loaded.status()==ProjectStatus.COMPLETED&&!loaded.maintaining());
+            var cells=loaded.footprint().orElseThrow().cells();
+            check(cells.getFirst().material()==RoadMaterial.BRICKS&&cells.subList(1,cells.size()).equals(footprint.cells().subList(1,cells.size())));
+        }finally{Files.deleteIfExists(file);Files.deleteIfExists(dir);}
     }
 
     private static void checkTreeClearing(){

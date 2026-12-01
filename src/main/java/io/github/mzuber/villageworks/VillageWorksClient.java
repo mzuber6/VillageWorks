@@ -8,7 +8,11 @@ public final class VillageWorksClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(WaypointPayload.TYPE,(payload,context)->
             context.client().execute(()->context.client().setScreenAndShow(new WaypointScreen(payload))));
         ClientPlayNetworking.registerGlobalReceiver(RoadMenuPayload.TYPE,(payload,context)->
-            context.client().execute(()->context.client().setScreenAndShow(new RoadMenuScreen(payload))));
+            context.client().execute(()->{
+                var current=context.client().gui.screen();
+                context.client().setScreenAndShow(current instanceof RoadMenuScreen menu
+                    ?menu.preservePaletteScroll(payload):new RoadMenuScreen(payload));
+            }));
         ClientPlayNetworking.registerGlobalReceiver(PlanningPayload.TYPE,(payload,context)->
             context.client().execute(()->{
                 int tab=context.client().gui.screen() instanceof PlanningScreen screen?screen.tab():0;

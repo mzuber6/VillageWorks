@@ -123,7 +123,7 @@ final class EmploymentService {
         for(var project:roads.all())if(project instanceof RoadProject road&&!road.markers().isEmpty()&&road.markers().getFirst().dimension().equals(dim)){
             for(var m:road.markers())cells.add(key(m.x(),m.z()));
             for(var c:road.route())cells.add(key(c.x(),c.z()));
-            road.constructionPlan().ifPresent(plan->{for(var c:plan.cells())cells.add(key(c.x(),c.z()));});
+            road.footprint().ifPresent(plan->{for(var c:plan.cells())cells.add(key(c.x(),c.z()));});
         }
         return p->cells.contains(key(p.getX(),p.getZ()));
     }
@@ -311,7 +311,7 @@ final class EmploymentService {
                     var projects=new LinkedHashSet<UUID>();for(var w:data.atCamp(camp.id()))if(!w.deceased())projects.addAll(w.assignments());
                     for(var id2:projects)roads.find(id2).filter(r->r instanceof RoadProject).map(r->(RoadProject)r).ifPresent(road->{
                         if(road.status()==ProjectStatus.COMPLETED||road.status()==ProjectStatus.CANCELLED)return;
-                        road.constructionPlan().ifPresent(plan->{
+                        road.footprint().ifPresent(plan->{
                             var work=road.work().orElse(null);
                             if(work==null)plan.materials().forEach((material,n)->required.merge(material,n,Integer::sum));
                             else{

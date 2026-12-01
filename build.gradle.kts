@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.mzuber"
-version = "0.5.4-preview.2"
+version = "0.5.7.1"
 
 base {
     archivesName.set("village-works")

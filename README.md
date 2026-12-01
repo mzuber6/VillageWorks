@@ -3,6 +3,57 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 5G — road extensions and intersections
+
+Install `build/libs/village-works-0.5.7.1.jar` on client and server. Road data v11 reads earlier saves.
+
+- Click a waypoint rod on a completed road and choose **Extend from waypoint**.
+  The new project starts at that rod and inherits the parent road's design.
+  Register a new waypoint on the extension, then survey and commission it
+  through the usual workflow.
+- Surveys compare a direct route with joining an intact completed road,
+  following it, and branching toward the next waypoint. Resurvey an existing
+  design to try the new routing. Blue-green particles mark reused paving. Shared cells retain the
+  existing road's blocks and ownership, with no new materials or work.
+  Incompatible grades, occupied fixtures, and damaged paving must be avoided.
+- The completed road that originally built the shared paving retains its
+  maintenance responsibility.
+
+## Phase 5F — road maintenance and resurfacing
+
+Install `build/libs/village-works-0.5.6.jar` on client and server. Road data v10 reads earlier saves.
+
+- On a completed road, open **Road maintenance**. Scan for repairs or choose
+  a new paving material. Use **Whole road** or select an individual section.
+- Repairs restore missing recorded paving, supports, slabs, walls and lights.
+  The scan leaves intact blocks alone and reports conflicts and unloaded
+  columns. Resurfacing replaces paving within the chosen area and retains
+  existing road geometry and fixtures.
+- Use **Show preview** and review the material estimate before choosing a
+  worker. **Discard estimate** returns to the completed road. In Creative,
+  `/vw testbuild` and `/vw testundo` can preview the block changes.
+- Paid work uses normal camp supplies and can be paused and resumed.
+  Cancelling leaves completed operations in place, including any resurfacing
+  that has already finished.
+
+## Phase 5E — road material palettes
+
+Install `build/libs/village-works-0.5.5.jar` on client and server. Road data v9 reads earlier saves.
+
+- Open **Construction planning → Design → Material palettes**. Edit the
+  road surface and edges separately. Click a material to cycle its weight
+  from 0 through 25, 50, 75 and 100. The first nonzero weight starts a custom
+  mix for that part of the road. Weights are relative, so 25 and 75 give a
+  1:3 mix across many cells. Actual quantities are shown in the estimate.
+- Choose **Restore style default** to return that part of the road to its
+  built-in mix. For an exact weight, use
+  `/vw palette <false for surface | true for edge> <material> <0–100>`.
+- A palette edit refreshes the estimate on a surveyed road. Use the preview
+  and Creative `/vw testbuild` to see the result. Physical construction
+  uses the shown materials from camp supplies. Paid plans lock the palette.
+- Paving choices include dirt paths, coarse dirt, packed mud, mud bricks,
+  stone, cobblestone, stone bricks and bricks.
+
 ## Phase 5D — tree routing, clearing, and replanting preview
 
 Install `build/libs/village-works-0.5.4-preview.2.jar` on client and server.
