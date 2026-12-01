@@ -8,6 +8,7 @@ public final class WorkSections {
     private record Column(int x,int z){}
     private record Nearest(int index,int distance){}
     private final List<List<Integer>> sections;
+    private final int[] sectionByCell;
     public WorkSections(List<RoadPlanner.Point> route,ConstructionPlan plan){
         var cells=plan.cells();var footprint=new HashSet<Column>();
         for(var c:cells)footprint.add(new Column(c.x(),c.z()));
@@ -27,8 +28,31 @@ public final class WorkSections {
             groups.computeIfAbsent(previous,k->new ArrayList<>()).add(i);
         }
         sections=groups.values().stream().map(List::copyOf).toList();
+        sectionByCell=new int[cells.size()];for(int i=0;i<sections.size();i++)for(int c:sections.get(i))sectionByCell[c]=i;
     }
     public List<List<Integer>> sections(){return sections;}
+    public int sectionOf(int cell){return sectionByCell[cell];}
+    /** Keep a ready claim, otherwise prefer an unoccupied section, then
+     * a disjoint column in an occupied section (short roads can use a crew too). */
+    public int pick(ConstructionPlan plan,RoadConstruction work,RoadConstruction.Member member,java.util.function.Predicate<ConstructionPlan.Task> ready){
+        int claim=member.claim();
+        if(claim>=0&&eligible(plan,work,member,claim,ready))return claim;
+        var occupied=new HashSet<Integer>();
+        for(var m:work.members())if(m!=member){
+            if(m.claim()>=0)occupied.add(sectionOf(m.claim()));
+            else if(!m.depot()&&m.relocationChecked()>=0&&m.relocationChecked()<sections.size())occupied.add(m.relocationChecked());
+        }
+        for(boolean allowOccupied:new boolean[]{false,true})
+            for(int i=0;i<sections.size();i++){
+                if(!allowOccupied&&occupied.contains(i))continue;
+                for(int c:sections.get(i))if(eligible(plan,work,member,c,ready))return c;
+            }
+        return -1;
+    }
+    private static boolean eligible(ConstructionPlan plan,RoadConstruction work,RoadConstruction.Member member,int c,java.util.function.Predicate<ConstructionPlan.Task> ready){
+        var tasks=plan.cells().get(c).tasks();int cursor=work.done(c);
+        return cursor<tasks.size()&&!work.claimedByOther(member,c)&&ready.test(tasks.get(cursor));
+    }
     public int current(ConstructionPlan plan,RoadConstruction work){
         for(int i=0;i<sections.size();i++)for(int c:sections.get(i))if(work.done(c)<plan.cells().get(c).tasks().size())return i;
         return sections.size();

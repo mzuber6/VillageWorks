@@ -3,6 +3,55 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 5A — multiworker construction preview (0.5.1)
+
+Replace the previous mod with `build/libs/village-works-0.5.1-phase5a-preview.jar`
+on client and server. Back up your world first: road saves migrate v1–v4 to v5,
+including paid in-progress jobs and their carried supplies. Employment stays v3.
+Do not downgrade after saving.
+
+### Test checklist
+
+1. Survey a 30–60 block road and hire at least two roadworkers with a campsite.
+   Commission construction as before with the first worker (labor paid once).
+   Open **Construction progress**, select **Add worker**, and confirm a second
+   available worker. This does not charge more labor; normal villager
+   recruitment fees still apply when hiring. Up to eight crew members per road.
+2. Stock the shared camp supply chest with actual required blocks. Watch both
+   workers simultaneously gather and build. They share the same road/task
+   progress but have separate cargo; prefer different 16-point sections.
+   Even on a short road they can work on different columns in the same section.
+3. Select a crew member in Construction progress to see their claimed section,
+   status, supply and recovered cargo. A claim exclusively reserves that
+   column's next tasks until finished, blocked by missing supplies, or released.
+4. Withhold one material and verify other workers and other eligible sections
+   continue. Refill the chest; the crew should complete previously skipped work.
+   Check that material use and recovery match the single paid plan, not the
+   number of workers.
+5. Pause/resume and restart while two workers are active. Claims and each
+   worker's carried inventory should persist. Try a worker's death: other
+   builders continue; the lost worker's saved job cargo is handed off to a
+   surviving crew member. Select **Replace worker** on that member, or remove
+   the unavailable member. If no living members remain, the road is blocked
+   until a replacement is assigned. Healthy replacements require pausing first.
+6. Select a crew member to remove them (at least one must remain). Their cargo
+   passes to a remaining member and their claim releases; no labor refund.
+   If construction is paused/blocked, explicitly resume after replacement.
+7. Complete the road: the crew's remaining supplies/recovery are returned
+   to camp before the road is marked complete. Test cancellation separately:
+   all carried cargo returns to the owner, completed blocks stay, labor
+   is not refunded. Different camps can support the same road if in its
+   dimension, but a shared camp is recommended.
+8. For long roads, automatic shared-camp relocation only begins when other
+   active crew members at that camp also have distant claims; unrelated
+   busy workers veto moves. Otherwise the camp remains in place.
+
+The user accepted 0.5.1 after in-game testing. Broader multiplayer and
+load testing remain outstanding. Existing
+hard-crash cross-save atomicity and navigation limitations remain. Roadside
+lighting, stairs/walls, palettes, repairs/upgrades, extensions, bridges and
+tunnels are later Phase 5 subphases.
+
 ## Phase 4 — physical construction preview (0.4.1)
 
 Replace the old jar with `build/libs/village-works-0.4.1-phase4-preview.jar`

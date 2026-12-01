@@ -23,7 +23,7 @@ import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
-/** Server-authoritative, single-worker staged construction. No edits outside paid plan. */
+/** Server-authoritative, multiworker staged construction. No edits outside paid plan. */
 final class ConstructionService {
     private static final int FLAGS=Block.UPDATE_CLIENTS|Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
     private static final String TOOL="Village Works loaned tool";
@@ -34,10 +34,10 @@ final class ConstructionService {
     void clear(){layouts.clear();}
     static boolean active(ProjectStatus s){return s==ProjectStatus.IN_PROGRESS||s==ProjectStatus.AWAITING_MATERIALS||s==ProjectStatus.BLOCKED;}
     boolean busy(ProjectRegistry roads,UUID worker){
-        return roads!=null&&roads.all().stream().anyMatch(p->p instanceof RoadProject r&&active(r.status())&&r.work().map(w->w.worker().equals(worker)).orElse(false));
+        return roads!=null&&roads.all().stream().anyMatch(p->p instanceof RoadProject r&&active(r.status())&&r.work().map(w->w.hasWorker(worker)).orElse(false));
     }
     boolean running(ProjectRegistry roads,UUID worker){
-        return roads!=null&&roads.all().stream().anyMatch(p->p instanceof RoadProject r&&(r.status()==ProjectStatus.IN_PROGRESS||r.status()==ProjectStatus.AWAITING_MATERIALS)&&r.work().map(w->w.worker().equals(worker)).orElse(false));
+        return roads!=null&&roads.all().stream().anyMatch(p->p instanceof RoadProject r&&(r.status()==ProjectStatus.IN_PROGRESS||r.status()==ProjectStatus.AWAITING_MATERIALS)&&r.work().map(w->w.hasWorker(worker)).orElse(false));
     }
     WorkSections layout(RoadProject road){
         return layouts.computeIfAbsent(road.id(),id->new WorkSections(road.route(),road.constructionPlan().orElseThrow()));
@@ -64,10 +64,6 @@ final class ConstructionService {
     private static void note(RoadConstruction w,String value){w.note(value);}
     private static void halt(RoadProject road,RoadConstruction w,String reason,Runnable save){
         note(w,reason);road.blockConstruction();save.run();
-    }
-    private static void waitMaterials(RoadProject road,RoadConstruction w,String reason,Runnable save){
-        boolean changed=road.status()!=ProjectStatus.AWAITING_MATERIALS||!w.note().equals(reason);
-        road.waitForMaterials();note(w,reason);if(changed)save.run();
     }
     private static void move(Villager v,BlockPos p){clearTool(v);WorkerTravel.walk(v,p,.65f,1);}
     private static BlockPos approach(ServerLevel level,Villager v,BlockPos target){
@@ -108,10 +104,10 @@ final class ConstructionService {
         return taken;
     }
     /** Snapshot chest changes and cargo together in the same server tick. */
-    private void depot(ServerLevel level,WorkerCamp.Site site,RoadConstruction work,Map<String,Integer> needs,boolean finishing,Runnable save){
+    private void depot(ServerLevel level,WorkerCamp.Site site,RoadConstruction.Member member,Map<String,Integer> needs,boolean finishing,Runnable save){
         var oldSupply=CampWorld.contents(level,site,false);var oldRecovery=CampWorld.contents(level,site,true);
         var supplies=copy(oldSupply);var recovered=copy(oldRecovery);
-        var previousSupply=new TreeMap<>(work.supplies());var previousRecovery=new TreeMap<>(work.recovered());
+        var previousSupply=new TreeMap<>(member.supplies());var previousRecovery=new TreeMap<>(member.recovered());
         var carry=new TreeMap<>(previousSupply);var salvage=new TreeMap<>(previousRecovery);
         unload(recovered,salvage);
         // Return unneeded supplies, then load enough for this section, recovering first.
@@ -133,10 +129,10 @@ final class ConstructionService {
         }
         if(carry.equals(previousSupply)&&salvage.equals(previousRecovery)&&ItemStack.listMatches(supplies,oldSupply)&&ItemStack.listMatches(recovered,oldRecovery))return;
         CampWorld.putContents(level,site,false,supplies);CampWorld.putContents(level,site,true,recovered);
-        work.supplies().clear();work.supplies().putAll(carry);work.recovered().clear();work.recovered().putAll(salvage);
+        member.supplies().clear();member.supplies().putAll(carry);member.recovered().clear();member.recovered().putAll(salvage);
         try{save.run();}catch(RuntimeException ex){
             CampWorld.putContents(level,site,false,oldSupply);CampWorld.putContents(level,site,true,oldRecovery);
-            work.supplies().clear();work.supplies().putAll(previousSupply);work.recovered().clear();work.recovered().putAll(previousRecovery);throw ex;
+            member.supplies().clear();member.supplies().putAll(previousSupply);member.recovered().clear();member.recovered().putAll(previousRecovery);throw ex;
         }
     }
     private static boolean markerConflict(ProjectRegistry roads,String dim,BlockPos pos){
@@ -166,28 +162,25 @@ final class ConstructionService {
         }
         return null;
     }
-    private static boolean readyTask(ServerLevel level,RoadConstruction work,ConstructionPlan.Task task){
-        if(task.supply().isEmpty()||work.available(task.supply())>0)return true;
+    private static boolean readyTask(ServerLevel level,RoadConstruction.Member member,ConstructionPlan.Task task){
+        if(task.supply().isEmpty()||member.available(task.supply())>0)return true;
         var pos=new BlockPos(task.x(),task.y(),task.z());
         return loaded(level,pos)&&id(level.getBlockState(pos)).equals(task.result());
     }
-    private static boolean actionable(ServerLevel level,ConstructionPlan plan,RoadConstruction work,List<Integer> cells){
-        for(int i:cells){var tasks=plan.cells().get(i).tasks();int n=work.done(i);if(n<tasks.size()&&readyTask(level,work,tasks.get(n)))return true;}
-        return false;
-    }
-    private void execute(RoadProject road,RoadConstruction work,int cellIndex,ConstructionPlan.Cell cell,ConstructionPlan.Task task,ServerLevel level,Villager v,ProjectRegistry roads,Runnable save){
+    private void execute(RoadProject road,RoadConstruction work,RoadConstruction.Member member,int cellIndex,ConstructionPlan.Cell cell,ConstructionPlan.Task task,ServerLevel level,Villager v,ProjectRegistry roads,Runnable save){
+        if(member.claim()!=cellIndex||work.claimedByOther(member,cellIndex))throw new IllegalStateException("Lost work claim");
         var pos=new BlockPos(task.x(),task.y(),task.z());
-        if(!loaded(level,pos)){WorkerTravel.hold(level,pos);note(work,"Loading work section");return;}
+        if(!loaded(level,pos)){WorkerTravel.hold(level,pos);member.note("Loading work section");return;}
         var current=level.getBlockState(pos);String problem=validate(level,roads,cell,task,pos,current);
-        if(problem!=null){halt(road,work,problem,save);clearTool(v);return;}
-        if(id(current).equals(task.result())){work.advance(cellIndex);save.run();return;}
-        if(!near(v,pos,3.5)){move(v,approach(level,v,pos));note(work,"Traveling to work at "+pos.toShortString());return;}
-        if(!task.supply().isEmpty()&&work.available(task.supply())==0)return;
+        if(problem!=null){member.note(problem);halt(road,work,problem,save);clearTool(v);return;}
+        if(id(current).equals(task.result())){work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);save.run();return;}
+        if(!near(v,pos,3.5)){move(v,approach(level,v,pos));member.note("Traveling to work at "+pos.toShortString());return;}
+        if(!task.supply().isEmpty()&&member.available(task.supply())==0)return;
         var result=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(task.result())).orElseThrow().defaultBlockState();
         if(result.hasBlockEntity()){halt(road,work,"Unexpected block entity in plan",save);return;}
         if(!result.isAir()&&!result.getCollisionShape(level,pos).isEmpty()&&
             !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,new AABB(pos)).isEmpty()){
-            move(v,approach(level,v,pos));note(work,"Waiting for space to place block");return;
+            move(v,approach(level,v,pos));member.note("Waiting for space to place block");return;
         }
         var tool=tool(task);
         var drops=new TreeMap<String,Integer>();
@@ -198,17 +191,30 @@ final class ConstructionService {
                 drops.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),stack.getCount(),Integer::sum);
             }
         }
-        var prevSupply=new TreeMap<>(work.supplies());var prevRecovery=new TreeMap<>(work.recovered());int prev=work.done(cellIndex);
+        var prevSupply=new TreeMap<>(member.supplies());var prevRecovery=new TreeMap<>(member.recovered());int prev=work.done(cellIndex);
         if(!level.setBlock(pos,result,FLAGS)&&!level.getBlockState(pos).equals(result)){halt(road,work,"Block placement failed",save);return;}
-        work.consume(task.supply());drops.forEach((k,n)->work.recovered().merge(k,n,Integer::sum));work.advance(cellIndex);
-        note(work,"Building at "+pos.toShortString());
+        member.consume(task.supply());drops.forEach((k,n)->member.recovered().merge(k,n,Integer::sum));work.advance(cellIndex);if(work.done(cellIndex)==cell.tasks().size())work.release(member);
+        member.note("Building at "+pos.toShortString());
         try{save.run();}catch(RuntimeException ex){
-            level.setBlock(pos,current,FLAGS);work.restoreDone(cellIndex,prev);
-            work.supplies().clear();work.supplies().putAll(prevSupply);work.recovered().clear();work.recovered().putAll(prevRecovery);throw ex;
+            level.setBlock(pos,current,FLAGS);work.restoreDone(cellIndex,prev);work.claim(member,cellIndex);
+            member.supplies().clear();member.supplies().putAll(prevSupply);member.recovered().clear();member.recovered().putAll(prevRecovery);throw ex;
         }
         WorkerTravel.stop(v);v.getNavigation().stop();v.getBrain().eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET);
         v.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,new net.minecraft.world.phys.Vec3(pos.getX()+.5,pos.getY()+.5,pos.getZ()+.5));
         swing(v,tool);
+    }
+    private enum Shift { ACTIVE, WAIT, UNAVAILABLE, FINISHED }
+    private static void releaseClaim(RoadConstruction work,RoadConstruction.Member member,Runnable save){
+        if(member.claim()>=0){work.release(member);save.run();}
+    }
+    private static void status(RoadProject road,RoadConstruction work,ProjectStatus target,String message,Runnable save){
+        boolean changed=road.status()!=target||!work.note().equals(message);
+        if(road.status()!=target){
+            if(target==ProjectStatus.IN_PROGRESS)road.continueConstruction();
+            else if(target==ProjectStatus.AWAITING_MATERIALS)road.waitForMaterials();
+            else if(target==ProjectStatus.BLOCKED)road.blockConstruction();
+        }
+        work.note(message);if(changed)save.run();
     }
     void tick(MinecraftServer server,ProjectRegistry roads,EmploymentService employment,Predicate<UUID> busy,Runnable save){
         for(var project:roads.all())if(project instanceof RoadProject road&&road.work().isPresent()&&
@@ -216,92 +222,126 @@ final class ConstructionService {
             try{advance(server,road,roads,employment,busy,save);}
             catch(RuntimeException e){if(Objects.toString(e.getMessage(),"").startsWith("Road storage failed"))return;
                 if(road.status()==ProjectStatus.IN_PROGRESS||road.status()==ProjectStatus.AWAITING_MATERIALS){
-                System.err.println("Village Works construction "+road.id()+": "+e);halt(road,road.work().orElseThrow(),"Construction paused: "+Objects.toString(e.getMessage(),"unexpected error"),save);
-            }}
+                    System.err.println("Village Works construction "+road.id()+": "+e);halt(road,road.work().orElseThrow(),"Construction paused: "+Objects.toString(e.getMessage(),"unexpected error"),save);
+                }}
         }
         if(++checkpoint%10==0&&roads.all().stream().anyMatch(p->p instanceof RoadProject r&&active(r.status())&&r.work().isPresent()))try{employment.checkpoint();}catch(RuntimeException e){System.err.println("Village Works worker checkpoint: "+e);}
     }
+    private static boolean viable(EmploymentService employment,RoadConstruction.Member m){
+        var worker=employment.worker(m.worker());var camp=employment.campFor(m.worker());
+        return worker!=null&&!worker.deceased()&&camp!=null&&camp.site()!=null;
+    }
     private void advance(MinecraftServer server,RoadProject road,ProjectRegistry roads,EmploymentService employment,Predicate<UUID> busy,Runnable save){
-        var work=road.work().orElseThrow();var plan=road.constructionPlan().orElseThrow();
-        var worker=employment.worker(work.worker());var camp=employment.campFor(work.worker());
-        if(worker==null||worker.deceased()){halt(road,work,"Worker unavailable; select a replacement",save);return;}
-        if(employment.travelling(work.worker())){note(work,"Camp relocation in progress");return;}
-        if(camp==null||camp.site()==null){halt(road,work,"Worker needs a campsite",save);return;}
+        var work=road.work().orElseThrow();var plan=road.constructionPlan().orElseThrow();var sections=layout(road);
+        var crew=work.members();
+        var viable=crew.stream().filter(m->viable(employment,m)).toList();
+        for(var member:crew)if(!viable.contains(member)){
+            releaseClaim(work,member,save);member.note("Unavailable — replace or remove worker");
+            var record=employment.worker(member.worker());
+            // Job cargo is virtual and remains in the saved road. If a worker
+            // dies, hand their remaining cargo to another member exactly once.
+            if((record==null||record.deceased())&&member.carried()>0&&!viable.isEmpty()){
+                work.handoff(member,viable.getFirst());save.run();
+            }
+        }
+        if(viable.isEmpty()){
+            if(sections.current(plan,work)==sections.sections().size()&&work.carried()==0){finish(server,road,work,save);return;}
+            status(road,work,ProjectStatus.BLOCKED,"No available crew — replace a worker",save);return;
+        }
+        int active=0,waiting=0,unavailable=crew.size()-viable.size();
+        for(var member:viable){
+            var shift=advanceMember(server,road,work,member,plan,sections,roads,employment,busy,viable.size(),save);
+            if(road.status()==ProjectStatus.BLOCKED)return; // terrain checks stop the paid road safely
+            switch(shift){case ACTIVE -> active++;case WAIT -> waiting++;case UNAVAILABLE -> unavailable++;case FINISHED -> {}}
+        }
+        if(sections.current(plan,work)==sections.sections().size()&&work.carried()==0){finish(server,road,work,save);return;}
+        if(active>0)status(road,work,ProjectStatus.IN_PROGRESS,active+" working / traveling | "+waiting+" waiting | "+unavailable+" unavailable",save);
+        else if(unavailable>0&&waiting==0)status(road,work,ProjectStatus.BLOCKED,"Crew unavailable; repair camp or replace worker",save);
+        else status(road,work,ProjectStatus.AWAITING_MATERIALS,"All available workers waiting — add supplies or check crew status",save);
+    }
+    private void finish(MinecraftServer server,RoadProject road,RoadConstruction work,Runnable save){
+        road.continueConstruction();road.complete();work.note("Construction complete");save.run();
+        var owner=server.getPlayerList().getPlayer(road.owner());if(owner!=null)owner.sendSystemMessage(Component.literal("Road complete: "+road.name()));
+    }
+    private Shift advanceMember(MinecraftServer server,RoadProject road,RoadConstruction work,RoadConstruction.Member member,ConstructionPlan plan,WorkSections sections,ProjectRegistry roads,EmploymentService employment,Predicate<UUID> busy,int count,Runnable save){
+        var worker=employment.worker(member.worker());var camp=employment.campFor(member.worker());
+        if(employment.travelling(member.worker())){member.note("Camp relocation in progress");return Shift.ACTIVE;}
         var site=camp.site();var dim=road.markers().getFirst().dimension();
         var level=java.util.stream.StreamSupport.stream(server.getAllLevels().spliterator(),false).filter(l->CampWorld.dimension(l).equals(dim)).findFirst().orElse(null);
-        if(level==null||!dim.equals(site.dimension())){halt(road,work,"Camp and road must be in same dimension",save);return;}
+        if(level==null||!dim.equals(site.dimension())){releaseClaim(work,member,save);member.note("Camp and road must be in same dimension");return Shift.UNAVAILABLE;}
         var entity=level.getEntityInAnyDimension(worker.entity());
         if(!(entity instanceof Villager v)||v.level()!=level||!v.isAlive()){
             var loc=worker.lastLocation();if(loc!=null&&dim.equals(loc.dimension()))WorkerTravel.hold(level,CampWorld.origin(loc));
-            note(work,"Waiting for worker to load");return;
+            releaseClaim(work,member,save);member.note("Waiting for worker to load");return Shift.ACTIVE;
         }
         WorkerTravel.hold(level,v.blockPosition());WorkerTravel.hold(level,CampWorld.fire(site));
         employment.maintainWorker(worker,v,level,site);
-        if(!level.hasChunkAt(CampWorld.fire(site))){note(work,"Loading camp");return;}
-        if(!CampWorld.intact(level,site)){halt(road,work,"Camp depot damaged; repair and resume",save);clearTool(v);return;}
-        if(v.isOnFire()||v.getLastHurtByMob()!=null){clearTool(v);note(work,"Worker responding to danger");return;}
+        if(!level.hasChunkAt(CampWorld.fire(site))){member.note("Loading camp");return Shift.ACTIVE;}
+        if(!CampWorld.intact(level,site)){releaseClaim(work,member,save);member.note("Camp depot damaged; repair and resume");clearTool(v);return Shift.UNAVAILABLE;}
+        if(v.isOnFire()||v.getLastHurtByMob()!=null){releaseClaim(work,member,save);clearTool(v);member.note("Responding to danger");return Shift.ACTIVE;}
         boolean daytime=settings.working(level.getOverworldClockTime());
         if(!daytime){
-            var bed=CampWorld.bed(site,worker.placement());clearTool(v);
+            releaseClaim(work,member,save);var bed=CampWorld.bed(site,worker.placement());clearTool(v);
             if(!v.isSleeping()){
                 if(near(v,bed,1.5)&&level.getBlockState(bed).getBlock() instanceof BedBlock&&!level.getBlockState(bed).getValue(BedBlock.OCCUPIED)){
                     WorkerTravel.stop(v);v.getNavigation().stop();v.startSleeping(bed);
                 }else move(v,bed);
             }
-            note(work,"Off duty — returning to camp for the night");return;
+            member.note("Off duty — returning to camp for the night");return Shift.ACTIVE;
         }
         if(v.isSleeping())v.stopSleeping();
-        var sections=layout(road);int count=sections.sections().size();
-        boolean finishing=sections.current(plan,work)==count;
-        int index=sections.firstActionable(plan,work,t->readyTask(level,work,t));
-        // Gather across the whole remaining plan, not just the earliest
-        // unfinished section. Keep carried supplies between sections.
-        if(finishing||work.depot()||index==count||work.carried()>settings.carryLimit()+32||work.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
+        boolean finishing=sections.current(plan,work)==sections.sections().size();
+        if(finishing&&member.carried()==0){releaseClaim(work,member,save);member.note("Finished");clearTool(v);WorkerTravel.stop(v);v.getNavigation().stop();return Shift.FINISHED;}
+        int cellIndex=sections.pick(plan,work,member,t->readyTask(level,member,t));
+        if(finishing||member.depot()||cellIndex<0||member.carried()>settings.carryLimit()+32||member.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
+            releaseClaim(work,member,save);
             var chest=CampWorld.chest(site,false);
-            if(!near(v,chest,3)){move(v,approach(level,v,chest));note(work,finishing?"Returning unused and recovered materials":"Collecting supplies at camp");return;}
+            if(!near(v,chest,3)){move(v,approach(level,v,chest));member.note(finishing?"Returning unused and recovered materials":"Collecting supplies at camp");return Shift.ACTIVE;}
             clearTool(v);
-            depot(level,site,work,WorkSections.needs(plan,work,sections.allCells()),finishing,save);
+            var needs=WorkSections.needs(plan,work,sections.allCells());
+            // Divide desired stock among crew so the first visitor cannot
+            // monopolize all material for a small road. Actual chest debits
+            // are sequential on the server thread.
+            if(count>1)needs.replaceAll((id,n)->(n+count-1)/count);
+            depot(level,site,member,needs,finishing,save);
             if(finishing){
-                if(work.carried()>0){waitMaterials(road,work,"Make space in camp chests for remaining cargo",save);return;}
-                road.continueConstruction();road.complete();note(work,"Construction complete");save.run();WorkerTravel.stop(v);v.getNavigation().stop();
-                var owner=server.getPlayerList().getPlayer(road.owner());if(owner!=null)owner.sendSystemMessage(Component.literal("Road complete: "+road.name()));return;
+                if(member.carried()>0){member.note("Make space in camp chests for remaining cargo");return Shift.WAIT;}
+                member.note("Finished");return Shift.FINISHED;
             }
-            index=sections.firstActionable(plan,work,t->readyTask(level,work,t));
-            if(index==count){waitMaterials(road,work,"Missing materials — all currently possible work finished",save);return;}
-            if(work.carried()>=settings.carryLimit()&&work.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
-                waitMaterials(road,work,"Make room in recovered materials chest",save);return;
+            cellIndex=sections.pick(plan,work,member,t->readyTask(level,member,t));
+            if(cellIndex<0){member.note("Waiting for supplies or another worker's claim");return Shift.WAIT;}
+            if(member.carried()>=settings.carryLimit()&&member.recovered().values().stream().mapToInt(Integer::intValue).sum()>=settings.carryLimit()/2){
+                member.note("Make room in recovered materials chest");return Shift.WAIT;
             }
-            work.depot(false);road.continueConstruction();save.run();
+            member.depot(false);save.run();
         }
-        var cells=sections.sections().get(index);
-        if(work.relocationChecked()!=index){
-            // Check only upon selecting a different actionable section. Skips
-            // due to missing materials don't discard the prior task cursors.
-            var c=plan.cells().get(cells.getFirst());var next=new BlockPos(c.x(),c.y(),c.z());
+        if(member.claim()!=cellIndex){work.claim(member,cellIndex);save.run();}
+        int section=sections.sectionOf(cellIndex);var cell=plan.cells().get(cellIndex);
+        if(member.relocationChecked()!=section){
+            var next=new BlockPos(cell.x(),cell.y(),cell.z());
             WorkerTravel.hold(level,next);
-            if(!level.hasChunkAt(next)){note(work,"Loading next section");return;}
+            if(!level.hasChunkAt(next)){member.note("Loading next section");return Shift.ACTIVE;}
             boolean shouldMove=camp.autoRelocate()&&CampWorld.fire(site).distSqr(next)>=(double)settings.relocationDistance()*settings.relocationDistance();
-            boolean relocated=employment.autoMove(worker,level,next,roads,busy,settings.relocationDistance());
+            // A shared camp only relocates if every other active builder
+            // based there also has a far-away claim; unrelated work still vetoes.
+            boolean crewReady=work.members().stream().filter(m->m!=member&&viable(employment,m)&&camp.id().equals(employment.campFor(m.worker()).id())).allMatch(m->{
+                if(m.claim()<0)return false;var c=plan.cells().get(m.claim());
+                return CampWorld.fire(site).distSqr(new BlockPos(c.x(),c.y(),c.z()))>=(double)settings.relocationDistance()*settings.relocationDistance();
+            });
+            boolean relocated=shouldMove&&crewReady&&employment.autoMove(worker,level,next,roads,id->busy.test(id)&&!work.hasWorker(id),settings.relocationDistance());
+            member.relocationChecked(section);save.run();
+            if(relocated){member.note("Relocating camp to next section");return Shift.ACTIVE;}
             if(shouldMove&&!relocated){
-                var owner=server.getPlayerList().getPlayer(road.owner());
-                if(owner!=null)owner.sendSystemMessage(Component.literal("No safe automatic camp relocation for "+road.name()+"; retaining the current camp."));
+                var owner=server.getPlayerList().getPlayer(road.owner());if(owner!=null)owner.sendSystemMessage(Component.literal("Retaining camp for "+road.name()+" (other workers or no safe relocation site)."));
             }
-            work.relocationChecked(index);save.run();
-            if(relocated){note(work,"Relocating camp to next section");return;}
         }
-        // Each column's task order is preserved. Skip material-starved columns
-        // across all sections so free conversions/clearing/cuts can still proceed.
-        for(int cellIndex:cells){
-            var cell=plan.cells().get(cellIndex);int n=work.done(cellIndex);
-            if(n>=cell.tasks().size())continue;
-            var task=cell.tasks().get(n);
-            if(!readyTask(level,work,task))continue;
-            execute(road,work,cellIndex,cell,task,level,v,roads,save);return;
+        int n=work.done(cellIndex);if(n<cell.tasks().size()){
+            execute(road,work,member,cellIndex,cell,cell.tasks().get(n),level,v,roads,save);return Shift.ACTIVE;
         }
-        work.depot(true);save.run();
+        releaseClaim(work,member,save);return Shift.ACTIVE;
     }
     void returnCargo(ServerPlayer p,RoadConstruction work){
-        for(var cargo:List.of(work.supplies(),work.recovered())){
+        for(var member:work.members())for(var cargo:List.of(member.supplies(),member.recovered())){
             for(var e:cargo.entrySet()){
                 int rem=e.getValue();while(rem>0){var stack=item(e.getKey(),1);int count=Math.min(rem,stack.getMaxStackSize());stack.setCount(count);p.getInventory().placeItemBackInInventory(stack);rem-=count;}
             }

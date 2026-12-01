@@ -591,3 +591,48 @@ structures. Bridges and tunnels are intentionally separate milestones
 because each requires distinct planning, preview and physical task execution.
 Revisit unresolved navigation and recovery issues when relevant to a
 subphase; do not silently expand its scope to Phase 6 professions.
+
+### Phase 5A first playable multiworker preview — 0.5.1
+- Start from accepted 0.4.1 commit e2289ab. Add one paid road construction
+  record with up to eight crew members, shared per-column task prefixes
+  and independent member supply/recovery cargo, depot state, work section,
+  note and exclusive column claim. RoadStore v5 reads v1–v4, migrates
+  v4 single-worker jobs including fee/progress/cargo; employment stays v3.
+- WorkSections scheduler retains a ready claim, favors unoccupied 16-point
+  sections, then selects disjoint columns in occupied sections so short
+  roads can use multiple workers. Each claim checked before block mutation;
+  same server thread processes members sequentially, one operation per
+  worker per second. No shared cargo borrowing or duplicated task debits.
+  Release claims when completed, unavailable, resting, returning to depot
+  or changing work. Preserve phase 4 all-possible-work policy.
+- Crew UI: commission with first worker (pay labor once); Add worker to
+  paid road, select individual member for cargo/claim/status and replace
+  or remove. No extra labor fee for an existing worker; recruitment still
+  separate. Rebalance stock at depot when adding workers; each member
+  targets a fair share of remaining materials and actual chest withdrawals
+  are serialized. Death/missing member releases claim; saved cargo handed
+  off to surviving worker, no lost or duplicated cargo under normal runtime.
+  Healthy replacement needs pause/blocked; existing unavailable member
+  replaceable while survivors work. Remove gives carried cargo to remaining
+  crew; last member must be replaced or job canceled. Pause/resume/cancel
+  applies to whole road, one active road/survey per worker; resume validates
+  conflicts. Completion only after all operations and all cargo returned.
+- Shared camp auto relocation conservatively requires other viable crew
+  at same camp to have distant claims, with unrelated busy workers veto;
+  otherwise retain camp. Per-worker travel ticket limits, work schedule
+  and individual camp beds persist; multiple same-dimension camps supported.
+- New CrewConstructionTest checks distinct claims, short-road fallback,
+  independent cargo, simulated two-worker exactly-once completion, saved
+  claims/fee/cargo, replacement/removal, and actual v4 fixture migration.
+  Existing six suites retained. In-game acceptance checklist in README.
+  Remaining: actual simultaneous worker/chest/boat navigation and
+  multiplayer load validation; cross-save crash atomicity debt unchanged.
+  Do not commit/push until user accepts 5A; 5B lighting next.
+
+### Phase 5A acceptance
+- User confirmed 0.5.1 works in-game. Accepted the multiworker milestone;
+  all seven automated suites passed. Remaining hard-crash consistency,
+  unusual navigation and multiplayer/load validation stay tracked.
+- Commit locally at 0.5.1; user retains control of push.
+- Next: 5B roadside lighting (new optional build tasks, alternating birch
+  fence/torch posts, preview and material consumption).

@@ -13,7 +13,7 @@ public final class RoadStore {
         var registry = new ProjectRegistry();
         if (!Files.exists(file)) return registry;
         try (var in = new DataInputStream(Files.newInputStream(file))) {
-            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4)throw new IOException("Unsupported road data version");
+            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4&&version!=5)throw new IOException("Unsupported road data version");
             for (int n = count(in, 10000); n > 0; n--) {
                 UUID id = UUID.fromString(in.readUTF()), owner = UUID.fromString(in.readUTF());
                 String name = in.readUTF();
@@ -38,17 +38,46 @@ public final class RoadStore {
                 }
                 if(version>=4&&in.readBoolean()){
                     var plan=road.constructionPlan().orElseThrow(()->new IOException("Work has no plan"));
-                    UUID worker=UUID.fromString(in.readUTF());int fee=in.readInt();
-                    var work=new RoadConstruction(worker,fee,plan.cells().size());
-                    int cells=count(in,100000);if(cells!=work.cells()||fee<0)throw new IOException("Invalid work snapshot");
-                    for(int i=0;i<cells;i++){int done=count(in,4096);if(done>plan.cells().get(i).tasks().size())throw new IOException("Invalid task progress");work.restoreDone(i,done);}
-                    readCargo(in,work.supplies());readCargo(in,work.recovered());
-                    work.depot(in.readBoolean());work.relocationChecked(in.readInt());work.note(in.readUTF());road.restoreWork(work);
+                    if(version==4){
+                        UUID worker=UUID.fromString(in.readUTF());int fee=in.readInt();
+                        var work=readProgress(in,plan,worker,fee);
+                        var member=work.member(worker);readCargo(in,member.supplies());readCargo(in,member.recovered());
+                        member.depot(in.readBoolean());member.relocationChecked(in.readInt());work.note(in.readUTF());member.note(work.note());road.restoreWork(work);
+                    }else{
+                        int fee=in.readInt(),members=count(in,RoadConstruction.MAX_CREW);
+                        if(members<1)throw new IOException("Empty construction crew");
+                        UUID first=UUID.fromString(in.readUTF());
+                        var work=readProgress(in,plan,first,fee);
+                        readMember(in,work,work.member(first),plan);
+                        for(int m=1;m<members;m++){
+                            UUID worker=UUID.fromString(in.readUTF());
+                            if(work.hasWorker(worker))throw new IOException("Duplicate construction worker");
+                            readMember(in,work,work.add(worker),plan);
+                        }
+                        work.note(in.readUTF());road.restoreWork(work);
+                    }
                 }
                 registry.register(road);
             }
         }
         return registry;
+    }
+    private static RoadConstruction readProgress(DataInputStream in,ConstructionPlan plan,UUID first,int fee)throws IOException{
+        var work=new RoadConstruction(first,fee,plan.cells().size());
+        int cells=count(in,100000);if(cells!=work.cells()||fee<0)throw new IOException("Invalid work snapshot");
+        for(int i=0;i<cells;i++){int done=count(in,4096);if(done>plan.cells().get(i).tasks().size())throw new IOException("Invalid task progress");work.restoreDone(i,done);}
+        return work;
+    }
+    private static void readMember(DataInputStream in,RoadConstruction work,RoadConstruction.Member member,ConstructionPlan plan)throws IOException{
+        readCargo(in,member.supplies());readCargo(in,member.recovered());
+        member.depot(in.readBoolean());member.relocationChecked(in.readInt());int claim=in.readInt();member.note(in.readUTF());if(claim< -1)throw new IOException("Invalid construction claim");
+        if(claim>=0){
+            if(claim>=work.cells()||work.claimedByOther(member,claim))throw new IOException("Invalid/duplicate construction claim");
+            if(work.done(claim)<plan.cells().get(claim).tasks().size())work.claim(member,claim);
+        }
+    }
+    private static void writeMember(DataOutputStream out,RoadConstruction.Member m)throws IOException{
+        writeCargo(out,m.supplies());writeCargo(out,m.recovered());out.writeBoolean(m.depot());out.writeInt(m.relocationChecked());out.writeInt(m.claim());out.writeUTF(m.note());
     }
     private static void readCargo(DataInputStream in,Map<String,Integer> cargo)throws IOException{
         for(int n=count(in,4096);n>0;n--){String key=in.readUTF();int amount=count(in,1000000);if(amount>0)cargo.put(key,amount);}
@@ -89,7 +118,7 @@ public final class RoadStore {
         Path tmp = Files.createTempFile(file.getParent(),"roads-", ".tmp");
         try {
             try (var out = new DataOutputStream(Files.newOutputStream(tmp))) {
-                out.writeInt(4); out.writeInt(registry.all().size());
+                out.writeInt(5); out.writeInt(registry.all().size());
                 for (var project : registry.all()) {
                     var road = (RoadProject)project;
                     out.writeUTF(road.id().toString()); out.writeUTF(road.owner().toString());
@@ -105,9 +134,11 @@ public final class RoadStore {
                     if(road.constructionPlan().isPresent())writePlan(out,road.constructionPlan().get());
                     out.writeBoolean(road.work().isPresent());
                     if(road.work().isPresent()){
-                        var work=road.work().get();out.writeUTF(work.worker().toString());out.writeInt(work.fee());out.writeInt(work.cells());
-                        for(int i=0;i<work.cells();i++)out.writeInt(work.done(i));
-                        writeCargo(out,work.supplies());writeCargo(out,work.recovered());out.writeBoolean(work.depot());out.writeInt(work.relocationChecked());out.writeUTF(work.note());
+                        var work=road.work().get();out.writeInt(work.fee());out.writeInt(work.size());
+                        var members=work.members().iterator();var first=members.next();out.writeUTF(first.worker().toString());
+                        out.writeInt(work.cells());for(int i=0;i<work.cells();i++)out.writeInt(work.done(i));
+                        writeMember(out,first);while(members.hasNext()){var m=members.next();out.writeUTF(m.worker().toString());writeMember(out,m);}
+                        out.writeUTF(work.note());
                     }
                 }
             }

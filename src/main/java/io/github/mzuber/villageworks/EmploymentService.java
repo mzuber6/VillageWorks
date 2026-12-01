@@ -61,6 +61,11 @@ final class EmploymentService {
             .filter(w->{var c=data.camp(w.camp());return c!=null&&c.site()!=null&&c.site().dimension().equals(dimension);}).toList();
     }
     void assignConstruction(WorkerRecord w,UUID road){if(!w.assignments().contains(road)){w.assign(road);try{save();}catch(RuntimeException e){w.unassign(road);throw e;}}}
+    void detachConstruction(UUID worker,UUID road){
+        var w=worker(worker);if(w!=null&&w.assignments().contains(road)){
+            w.unassign(road);try{save();}catch(RuntimeException e){w.assign(road);System.err.println("Could not clear old construction assignment: "+e);}
+        }
+    }
     void checkpoint(){if(data!=null)save();}
     void maintainWorker(WorkerRecord w,Villager v,ServerLevel level,WorkerCamp.Site site){
         remember(w,v);WorkerProfession.employ(v,level);
@@ -295,8 +300,10 @@ final class EmploymentService {
                             if(work==null)plan.materials().forEach((material,n)->required.merge(material,n,Integer::sum));
                             else{
                                 for(int i=0;i<plan.cells().size();i++){var tasks=plan.cells().get(i).tasks();for(int t=work.done(i);t<tasks.size();t++)if(!tasks.get(t).supply().isEmpty())required.merge(tasks.get(t).supply(),1,Integer::sum);}
-                                var builder=data.worker(work.worker());
-                                if(builder!=null&&builder.camp().equals(camp.id())){work.supplies().forEach((material,n)->supplied.merge(material,n,Integer::sum));work.recovered().forEach((material,n)->supplied.merge(material,n,Integer::sum));}
+                                for(var member:work.members()){
+                                    var builder=data.worker(member.worker());
+                                    if(builder!=null&&builder.camp().equals(camp.id())){member.supplies().forEach((material,n)->supplied.merge(material,n,Integer::sum));member.recovered().forEach((material,n)->supplied.merge(material,n,Integer::sum));}
+                                }
                             }
                         });
                     });
