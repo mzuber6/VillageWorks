@@ -106,6 +106,15 @@ public final class PlanningTest {
         var smooth=planner.plan(SEED,uneven,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.MODERATE,bumps);
         check(smooth.buildable()&&smooth.operations(Kind.CUT)>0&&smooth.operations(Kind.FILL)>0);
         check(smooth.cells().stream().allMatch(c->c.y()==64));
+        // A natural terrace should remain at grade across its full width.
+        var terrace=new Terrain(){
+            public OptionalInt height(int x,int z){return OptionalInt.of(x>=9&&x<=17?65:64);}
+            public Block block(int x,int y,int z){return y<height(x,z).orElseThrow()?DIRT:AIR;}
+        };
+        var terraceRoute=ROUTE.stream().map(point->new RoadPlanner.Point(point.x(),
+            terrace.height(point.x(),point.z()).orElseThrow(),point.z())).toList();
+        var atGrade=planner.plan(SEED,terraceRoute,List.of(),RoadStyle.COUNTRY_TRAIL,GradingMode.EXTENSIVE,terrace);
+        check(atGrade.buildable()&&atGrade.operations(Kind.CUT)==0&&atGrade.operations(Kind.FILL)==0);
         // Extensive has no artificial three-block depth ceiling.
         var deep=terrain(z->64+6*Integer.signum(z));
         check(planner.plan(SEED,ROUTE,List.of(),RoadStyle.TOWN_ROAD,GradingMode.EXTENSIVE,deep).buildable());

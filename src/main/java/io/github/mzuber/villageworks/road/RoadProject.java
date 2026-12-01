@@ -7,7 +7,11 @@ public final class RoadProject extends AbstractProject {
     private RoadStyle style=RoadStyle.COUNTRY_TRAIL;
     private GradingMode grading=GradingMode.MINIMAL;
     private ConstructionPlan constructionPlan;
-    private boolean lighting=true;
+    private boolean lighting=true,slabs=true,walls=false;
+    public boolean slabs(){return slabs;} public boolean walls(){return walls;}
+    public void configureSlabs(boolean enabled){requireEditable();if(slabs!=enabled){slabs=enabled;constructionPlan=null;}}
+    public void configureWalls(boolean enabled){requireEditable();if(walls!=enabled){walls=enabled;constructionPlan=null;}}
+    public void restoreGradeFeatures(boolean slabs,boolean walls){this.slabs=slabs;this.walls=walls;}
     public boolean lighting(){return lighting;}
     public void configureLighting(boolean enabled){requireEditable();if(lighting!=enabled){lighting=enabled;constructionPlan=null;}}
     public void restoreLighting(boolean enabled){lighting=enabled;}
@@ -20,7 +24,8 @@ public final class RoadProject extends AbstractProject {
     public void restoreWork(RoadConstruction work){this.work=work;}
     public RoadStyle style(){return style;}
     public GradingMode grading(){return grading;}
-    public int surveyFeeFor(RoadStyle requested){return requested==style?surveyFee():3;}
+    public int surveyFeeFor(RoadStyle requested){return surveyFeeFor(requested,grading);}
+    public int surveyFeeFor(RoadStyle requested,GradingMode grade){return requested==style&&grade==grading?surveyFee():3;}
     public Optional<ConstructionPlan> constructionPlan(){return Optional.ofNullable(constructionPlan);}
     public void configure(RoadStyle style,GradingMode grading){
         requireEditable();

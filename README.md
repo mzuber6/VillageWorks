@@ -3,6 +3,57 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
+## Phase 5C — slab transitions and retaining walls preview (0.5.3.1)
+
+Replace the previous JAR on client and server with
+`build/libs/village-works-0.5.3.1-phase5c-preview.jar`. Back up your test world:
+road data v7 reads v1–v6; existing plans and paid jobs remain unchanged.
+New roads default to slab transitions on and retaining walls off. Older
+roads migrate with both features off; enable them on editable roads as desired.
+
+### Survey and grading fixes
+
+Choose width and grading in Survey setup before commissioning. If routing
+fails, the same menu opens with the selected settings and a retry hint.
+Try the survey at bedtime and confirm the worker stays on task and returns
+to its normal schedule afterward. Refresh the construction estimate for an
+existing surveyed road to see the revised grade, then use Creative test
+build and undo to compare the result against the original terrain.
+
+### Test checklist
+
+1. Survey a road that has a level approach to a one-block rise or drop.
+   In **Construction planning → Features**, toggle **Slab transitions**.
+   Footpaths/country trails use jungle slabs; country/town roads use mud
+   brick slabs. Slabs are bottom half-blocks on top of the lower road
+   surface, across eligible lanes, preserving the original grade and paving.
+   Look for turquoise preview particles, actual slab quantities and labor.
+2. Test both uphill and downhill, ideally a terraced route. A continuous
+   one-block-per-cell staircase cannot become a walkable half-step route
+   without regrading, so the planner deliberately skips those locations.
+   Sites with insufficient clearance (three clear blocks before the slab)
+   or other reservations are also skipped. No general terrain landscaping.
+3. Survey a moderately/extensively graded road with an exposed 2–4 block
+   cut/fill edge. Toggle **Retaining walls** on. Purple preview identifies
+   stone-brick retaining work. Cut faces replace only exposed natural
+   blocks immediately beside excavation. At a supported drop, stone bricks
+   face exposed fill or natural foundation below the paving. Existing holes and large
+   drop-offs are not automatically filled. Unsafe/overlapping wall sites
+   are skipped. Stone bricks are consumed for actual wall blocks.
+4. Use the existing Creative instant testbuild/undo to inspect transitions
+   and wall faces, or commission physical construction. Provide jungle or
+   mud brick slabs, stone bricks and normal road/light materials. Withhold
+   optional materials to confirm independent road work still proceeds.
+   Verify workers don't overwrite protected terrain, slab clearance is
+   sufficient and no existing road is changed unintentionally.
+5. Restart during construction; paid plan, task progress and cargo persist.
+   Feature toggles are locked once construction is commissioned.
+
+Four labor units per slab or retaining-wall block by default, configurable
+through the existing per-kind labor settings. Low canopy can still cause
+a short trench for clearance. Selective tree clearing and replanting are
+planned for Phase 5D, followed by custom palettes in Phase 5E.
+
 ## Phase 5B — roadside lighting preview (0.5.2)
 
 Replace the previous JAR on client and server with

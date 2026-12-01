@@ -140,10 +140,39 @@ final class ConstructionService {
             if(m.dimension().equals(dim)&&m.x()==pos.getX()&&m.z()==pos.getZ())return true;
         return false;
     }
+    private static boolean featureConflict(ServerLevel level,ProjectRegistry roads,RoadProject road,EmploymentService employment,BlockPos pos){
+        if(employment.campReserved(level).test(pos))return true;
+        String dim=CampWorld.dimension(level);
+        for(var project:roads.all())if(project instanceof RoadProject other&&!other.id().equals(road.id())&&!other.markers().isEmpty()&&other.markers().getFirst().dimension().equals(dim)){
+            if(other.route().stream().anyMatch(p->p.x()==pos.getX()&&p.z()==pos.getZ())||
+                other.constructionPlan().map(p->p.cells().stream().anyMatch(c->c.x()==pos.getX()&&c.z()==pos.getZ())).orElse(false))return true;
+        }
+        return false;
+    }
     private static String validate(ServerLevel level,ProjectRegistry roads,RoadProject road,EmploymentService employment,ConstructionPlan.Cell cell,ConstructionPlan.Task t,BlockPos pos,BlockState current){
         if(current.hasBlockEntity()||current.getBlock() instanceof LightningRodBlock||markerConflict(roads,CampWorld.dimension(level),pos))return "Protected block/marker at "+pos.toShortString();
         if(!id(current).equals(t.expected())&&!id(current).equals(t.result()))return "Terrain changed at "+pos.toShortString()+" (expected "+t.expected()+")";
         var terrain=new PlanningTerrain(level);
+        if(t.kind()==ConstructionPlan.Kind.SLAB||t.kind()==ConstructionPlan.Kind.RETAIN_CUT||t.kind()==ConstructionPlan.Kind.RETAIN_FILL){
+            if(featureConflict(level,roads,road,employment,pos))return "Grade feature overlaps another project or camp";
+            if(t.kind()==ConstructionPlan.Kind.SLAB){
+                if(!id(level.getBlockState(pos.below())).equals(cell.material().id))return "Slab needs its planned road surface";
+                if(!level.getBlockState(pos.above()).isAir()||!level.getBlockState(pos.above(2)).isAir())return "Slab needs clear headroom";
+                if(id(current).equals(t.result())&&(!(current.getBlock() instanceof net.minecraft.world.level.block.SlabBlock)||
+                    current.getValue(net.minecraft.world.level.block.SlabBlock.TYPE)!=net.minecraft.world.level.block.state.properties.SlabType.BOTTOM||
+                    !current.getFluidState().isEmpty()))return "Existing slab is not a dry bottom slab";
+                return null;
+            }
+            if(t.kind()==ConstructionPlan.Kind.RETAIN_CUT){
+                if(!id(current).equals(t.result())&&!terrain.sturdy(pos.getX(),pos.getY(),pos.getZ()))return "Protected retaining face";
+                if(!level.getBlockState(pos.below()).isFaceSturdy(level,pos.below(),net.minecraft.core.Direction.UP))return "Missing retaining face support";
+                // Never touch a newly placed protected object above the panel.
+                int upper=cell.material()==RoadMaterial.RETAINING_WALL?cell.tasks().getLast().y()+1:cell.y();
+                var b=terrain.block(pos.getX(),upper,pos.getZ());
+                if(b.kind()==ConstructionPlanner.BlockKind.PROTECTED||b.kind()==ConstructionPlanner.BlockKind.FLUID)return "Retaining face supports a protected object";
+                return null;
+            }
+        }
         if(cell.material()==RoadMaterial.ROAD_LIGHT){
             var reserved=employment.campReserved(level);String dim=CampWorld.dimension(level);
             for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)if(reserved.test(pos.offset(dx,0,dz)))return "Camp too close to planned light";
@@ -170,14 +199,14 @@ final class ConstructionService {
         if(!id(current).equals(t.result())){
             if(t.kind()==ConstructionPlan.Kind.CLEAR&&kind!=ConstructionPlanner.BlockKind.VEGETATION)return "Protected vegetation";
             if((t.kind()==ConstructionPlan.Kind.CUT||t.kind()==ConstructionPlan.Kind.REPLACE||t.kind()==ConstructionPlan.Kind.CONVERT)&&kind!=ConstructionPlanner.BlockKind.NATURAL)return "Protected ground";
-            if(t.kind()==ConstructionPlan.Kind.FILL&&kind!=ConstructionPlanner.BlockKind.AIR)return "Blocked fill";
+            if((t.kind()==ConstructionPlan.Kind.FILL||t.kind()==ConstructionPlan.Kind.RETAIN_FILL)&&kind!=ConstructionPlanner.BlockKind.AIR)return "Blocked fill";
         }
         // Recheck new headroom and supports; never undermine a newly placed structure.
         for(int y=cell.y();y<=cell.y()+1;y++){
             var b=terrain.block(cell.x(),y,cell.z());
             if(b.kind()==ConstructionPlanner.BlockKind.PROTECTED||b.kind()==ConstructionPlanner.BlockKind.FLUID||((t.kind()==ConstructionPlan.Kind.REPLACE||t.kind()==ConstructionPlan.Kind.CONVERT)&&b.kind()!=ConstructionPlanner.BlockKind.AIR))return "New obstruction at "+cell.x()+", "+y+", "+cell.z();
         }
-        if(t.kind()==ConstructionPlan.Kind.FILL&&!level.getBlockState(pos.below()).isFaceSturdy(level,pos.below(),net.minecraft.core.Direction.UP))return "Missing support under fill";
+        if((t.kind()==ConstructionPlan.Kind.FILL||t.kind()==ConstructionPlan.Kind.RETAIN_FILL)&&!level.getBlockState(pos.below()).isFaceSturdy(level,pos.below(),net.minecraft.core.Direction.UP))return "Missing support under fill";
         if(t.kind()==ConstructionPlan.Kind.CUT){
             var b=terrain.block(pos.getX(),pos.getY()+1,pos.getZ());
             if(b.kind()==ConstructionPlanner.BlockKind.PROTECTED&&!b.id().endsWith("_leaves"))return "Protected object above excavation";
@@ -199,6 +228,7 @@ final class ConstructionService {
         if(!near(v,pos,3.5)){move(v,approach(level,v,pos));member.note("Traveling to work at "+pos.toShortString());return;}
         if(!task.supply().isEmpty()&&member.available(task.supply())==0)return;
         var result=BuiltInRegistries.BLOCK.getOptional(Identifier.parse(task.result())).orElseThrow().defaultBlockState();
+        if(task.kind()==ConstructionPlan.Kind.SLAB)result=result.setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM);
         if(result.hasBlockEntity()){halt(road,work,"Unexpected block entity in plan",save);return;}
         if(!result.isAir()&&!result.getCollisionShape(level,pos).isEmpty()&&
             !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,result.getCollisionShape(level,pos).bounds().move(pos)).isEmpty()){
@@ -206,7 +236,7 @@ final class ConstructionService {
         }
         var tool=tool(task);
         var drops=new TreeMap<String,Integer>();
-        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR){
+        if(task.kind()==ConstructionPlan.Kind.CUT||task.kind()==ConstructionPlan.Kind.REPLACE||task.kind()==ConstructionPlan.Kind.CLEAR||task.kind()==ConstructionPlan.Kind.RETAIN_CUT){
             for(var stack:Block.getDrops(current,level,pos,null,v,tool)){
                 if(stack.isEmpty())continue;
                 if(!plain(stack)){halt(road,work,"Recovered item has unsupported custom data; clear this block manually",save);return;}

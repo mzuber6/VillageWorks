@@ -47,7 +47,7 @@ final class SurveyService {
     private final Map<UUID,UUID> cancelOffers=new HashMap<>();
     private final Map<UUID, RoadMarker> pending = new HashMap<>();
     private final Map<UUID, SurveyJob> jobs = new HashMap<>();
-    private record SurveyOffer(Villager villager, UUID roadId,RoadStyle style) {}
+    private record SurveyOffer(Villager villager, UUID roadId,RoadStyle style,GradingMode grading) {}
     private final Map<UUID, SurveyOffer> surveyOffers = new HashMap<>();
     private final Map<UUID,Villager> surveyCandidates=new HashMap<>();
     private final TestRoadBuilder testBuilder=new TestRoadBuilder();
@@ -176,6 +176,14 @@ final class SurveyService {
                 var road=active(p);road.configureLighting(com.mojang.brigadier.arguments.BoolArgumentType.getBool(c,"enabled"));save();
                 if(road.status()==ProjectStatus.READY)refreshPlan(p,road);planningMenu(p,road);
             }))))
+            .then(literal("slabs").then(argument("enabled",com.mojang.brigadier.arguments.BoolArgumentType.bool()).executes(c->run(c.getSource(),p->{
+                var road=active(p);road.configureSlabs(com.mojang.brigadier.arguments.BoolArgumentType.getBool(c,"enabled"));save();
+                if(road.status()==ProjectStatus.READY)refreshPlan(p,road);planningMenu(p,road);
+            }))))
+            .then(literal("walls").then(argument("enabled",com.mojang.brigadier.arguments.BoolArgumentType.bool()).executes(c->run(c.getSource(),p->{
+                var road=active(p);road.configureWalls(com.mojang.brigadier.arguments.BoolArgumentType.getBool(c,"enabled"));save();
+                if(road.status()==ProjectStatus.READY)refreshPlan(p,road);planningMenu(p,road);
+            }))))
             .then(literal("style").then(argument("value",StringArgumentType.word()).executes(c -> run(c.getSource(),p -> {
                 var road=active(p); configure(p,road,RoadStyle.valueOf(StringArgumentType.getString(c,"value")),road.grading());
             }))))
@@ -190,7 +198,10 @@ final class SurveyService {
             }))))
             .then(literal("surveyroads").executes(c -> run(c.getSource(),this::surveyRoads)))
             .then(literal("offersurvey").then(argument("id",StringArgumentType.word()).executes(c -> run(c.getSource(),p -> offerSurvey(p,UUID.fromString(StringArgumentType.getString(c,"id")))))))
+            .then(literal("surveysetup").executes(c -> run(c.getSource(),p->surveySetup(p,active(p),""))))
             .then(literal("surveywidths").executes(c -> run(c.getSource(),p->surveyWidths(p,active(p)))))
+            .then(literal("surveygrades").executes(c -> run(c.getSource(),this::surveyGrades)))
+            .then(literal("surveygrade").then(argument("grading",StringArgumentType.word()).executes(c -> run(c.getSource(),p->chooseSurveyGrade(p,GradingMode.valueOf(StringArgumentType.getString(c,"grading")))))))
             .then(literal("surveywidth").then(argument("style",StringArgumentType.word()).executes(c -> run(c.getSource(),p->chooseSurveyWidth(p,RoadStyle.valueOf(StringArgumentType.getString(c,"style")))))))
             .then(literal("testbuild").requires(hasPermission(LEVEL_GAMEMASTERS))
                 .executes(c -> run(c.getSource(),this::offerTestBuild))
@@ -268,6 +279,14 @@ final class SurveyService {
     private void show(ServerPlayer p,RoadProject road) {
         var focus=clicked.get(p.getUUID());int focusIndex=focus==null?-1:road.markers().indexOf(focus);
         var rows=new ArrayList<RoadMenuPayload.Row>();var actions=new ArrayList<RoadMenuPayload.Row>();
+        if(road.status()==ProjectStatus.PLANNING){
+            String next=road.markers().size()<2?"Register at least two waypoints.":"Talk to a roadworker or an unemployed adult villager.";
+            rows.add(row("Next · Commission a survey",next,"",false));
+        }else if(road.status()==ProjectStatus.SURVEYING){
+            rows.add(row("Survey under way","The worker will report when the plan is ready.","",false));
+        }else if(road.status()==ProjectStatus.READY){
+            rows.add(row("Next · Review the construction plan","Check the footprint, features, and materials before commissioning.","vw planning",false));
+        }
         for(int i=0;i<road.markers().size();i++){
             var m=road.markers().get(i);
             rows.add(row("Waypoint "+(i+1)+(i==focusIndex?" — selected":""),m.x()+", "+m.y()+", "+m.z(),"vw focus "+(i+1),i==focusIndex));
@@ -519,8 +538,8 @@ final class SurveyService {
         generatePlan(road,p.level());
         save();
     }
-    private ConstructionPlan addLighting(RoadProject road,List<RoadPlanner.Point> route,ConstructionPlan base,ServerLevel level){
-        if(!road.lighting())return base;
+    private ConstructionPlan addFeatures(RoadProject road,List<RoadPlanner.Point> route,ConstructionPlan base,ServerLevel level,RoadStyle style){
+        if(!road.lighting()&&!road.slabs()&&!road.walls())return base;
         String dimension=CampWorld.dimension(level);var occupied=new HashSet<Long>();
         for(var project:registry.all())if(project instanceof RoadProject other&&!other.id().equals(road.id())&&!other.markers().isEmpty()&&other.markers().getFirst().dimension().equals(dimension)){
             for(var m:other.markers())occupied.add(((long)m.x()<<32)^(m.z()&0xffffffffL));
@@ -528,11 +547,14 @@ final class SurveyService {
             other.constructionPlan().ifPresent(plan->{for(var c:plan.cells())occupied.add(((long)c.x()<<32)^(c.z()&0xffffffffL));});
         }
         var camps=employment.campReserved(level);
-        return new LightingPlanner().add(base,route,road.markers(),new PlanningTerrain(level),(x,z)->occupied.contains(((long)x<<32)^(z&0xffffffffL))||camps.test(new BlockPos(x,0,z)));
+        java.util.function.BiPredicate<Integer,Integer> excluded=(x,z)->occupied.contains(((long)x<<32)^(z&0xffffffffL))||camps.test(new BlockPos(x,0,z));
+        var terrain=new PlanningTerrain(level);
+        var features=new GradeFeatures().add(base,route,road.markers(),style,road.slabs(),road.walls(),terrain,excluded);
+        return road.lighting()?new LightingPlanner().add(features,route,road.markers(),terrain,excluded):features;
     }
     private ConstructionPlan planRoad(RoadProject road,ServerLevel level){
         var base=new ConstructionPlanner().plan(road.id(),road.route(),road.markers(),road.style(),road.grading(),new PlanningTerrain(level));
-        return addLighting(road,road.route(),base,level);
+        return addFeatures(road,road.route(),base,level,road.style());
     }
     private void generatePlan(RoadProject road,ServerLevel level) {road.setConstructionPlan(planRoad(road,level));}
     private void planningMenu(ServerPlayer p,RoadProject road) {
@@ -549,6 +571,8 @@ final class SurveyService {
                 overview.add("Fill: "+plan.operations(ConstructionPlan.Kind.FILL));
                 overview.add("Clear vegetation: "+plan.operations(ConstructionPlan.Kind.CLEAR));
                 overview.add("Roadside lights: "+plan.operations(ConstructionPlan.Kind.LIGHT_POST));
+                overview.add("Slab half-steps: "+plan.operations(ConstructionPlan.Kind.SLAB));
+                overview.add("Retaining blocks: "+(plan.operations(ConstructionPlan.Kind.RETAIN_CUT)+plan.operations(ConstructionPlan.Kind.RETAIN_FILL)));
                 if(road.lighting())issues.add("Skipped light sites: "+Math.max(0,LightingPlanner.stations(road.route()).size()-plan.operations(ConstructionPlan.Kind.LIGHT_POST)));
                 plan.materials().forEach((id,n)->materials.add(id.replace("minecraft:","").replace('_',' ')+": "+n));
                 issues.add("Blocked: "+plan.count(ConstructionPlan.Status.BLOCKED));
@@ -562,7 +586,8 @@ final class SurveyService {
             issues.add("Yellow: marker | Tan: dirt path | Brown: coarse dirt");
             issues.add("Clay: packed mud | Rose: mud bricks | Gray: stone");
             issues.add("Gold elevated particles: roadside lights");
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p,new PlanningPayload(road.name(),road.style().name(),road.grading().name(),road.lighting(),ready,preview.contains(p.getUUID()),overview,materials,issues));
+            issues.add("Turquoise: slab steps | Purple: retaining faces");
+            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p,new PlanningPayload(road.name(),road.style().name(),road.grading().name(),road.lighting(),road.slabs(),road.walls(),ready,preview.contains(p.getUUID()),overview,materials,issues));
             return;
         }
         var body=new StringBuilder("Style: "+road.style().label+" ("+road.style().minWidth+"–"+road.style().maxWidth+" blocks)\n"
@@ -571,11 +596,15 @@ final class SurveyService {
         for(var style:RoadStyle.values())buttons.add(SurveyDialogs.button((style==road.style()?"✓ ":"")+style.label+" ("+style.minWidth+"–"+style.maxWidth+")","/vw style "+style.name()));
         for(var grade:GradingMode.values())buttons.add(SurveyDialogs.button((grade==road.grading()?"✓ ":"")+grade.label,"/vw grading "+grade.name()));
         buttons.add(SurveyDialogs.button("Roadside lights: "+(road.lighting()?"on":"off"),"/vw lighting "+!road.lighting()));
+        buttons.add(SurveyDialogs.button("Slab transitions: "+(road.slabs()?"on":"off"),"/vw slabs "+!road.slabs()));
+        buttons.add(SurveyDialogs.button("Retaining walls: "+(road.walls()?"on":"off"),"/vw walls "+!road.walls()));
         if(road.status()==ProjectStatus.READY){
             if(road.constructionPlan().isPresent()){
                 var plan=road.constructionPlan().get();
                 body.append("\nFootprint: ").append(plan.cells().size()).append(" cells\n")
                     .append("Roadside lights: ").append(plan.operations(ConstructionPlan.Kind.LIGHT_POST)).append("\n")
+                    .append("Slab half-steps: ").append(plan.operations(ConstructionPlan.Kind.SLAB)).append("\n")
+                    .append("Retaining blocks: ").append(plan.operations(ConstructionPlan.Kind.RETAIN_CUT)+plan.operations(ConstructionPlan.Kind.RETAIN_FILL)).append("\n")
                     .append("Labor: ").append(costs.labor(plan)).append(" units / ").append(costs.fee(plan))
                     .append(" emeralds (").append(plan.difficulty(costs.labor(plan))).append(")\n")
                     .append("Cut: ").append(plan.operations(ConstructionPlan.Kind.CUT)).append(" | Fill: ").append(plan.operations(ConstructionPlan.Kind.FILL))
@@ -624,10 +653,10 @@ final class SurveyService {
         road.reorderMarkers(offer.markers,order); save(); show(p,road);
     }
     private static String feeLabel(ServerPlayer p,RoadProject road) {
-        return feeLabel(p,road,road.style());
+        return feeLabel(p,road,road.style(),road.grading());
     }
-    private static String feeLabel(ServerPlayer p,RoadProject road,RoadStyle style){
-        return p.isCreative()?"Survey: free in Creative":road.surveyFeeFor(style)==0?"Free interrupted-survey retry":"Survey: 3 emeralds";
+    private static String feeLabel(ServerPlayer p,RoadProject road,RoadStyle style,GradingMode grading){
+        return p.isCreative()?"Survey: free in Creative":road.surveyFeeFor(style,grading)==0?"Free interrupted-survey retry":"Survey: 3 emeralds";
     }
     private RoadMarker checkedPending(ServerPlayer p) {
         var m=pending.get(p.getUUID());
@@ -688,43 +717,70 @@ final class SurveyService {
         var v=candidate(p);
         var road=registry.find(id).filter(r->r instanceof RoadProject).map(r->(RoadProject)r).filter(r->eligibleSurvey(p,r))
             .orElseThrow(()->new IllegalStateException("Road is not eligible"));
-        select(p,id);surveyOffers.put(p.getUUID(),new SurveyOffer(v,id,null));
-        surveyWidths(p,road);
+        select(p,id);surveyOffers.put(p.getUUID(),new SurveyOffer(v,id,road.style(),road.grading()));
+        surveySetup(p,road,"");
+    }
+    private SurveyOffer currentSurveyOffer(ServerPlayer p,RoadProject road){
+        var v=candidate(p);
+        var offer=surveyOffers.get(p.getUUID());
+        if(offer==null||offer.villager!=v||!offer.roadId.equals(road.id())||!eligibleSurvey(p,road))
+            throw new IllegalStateException("Choose a road with an available villager first.");
+        return offer;
     }
     private void surveyWidths(ServerPlayer p,RoadProject road){
-        var v=candidate(p);
-        if(!eligibleSurvey(p,road))throw new IllegalStateException("Road is not eligible");
-        surveyOffers.put(p.getUUID(),new SurveyOffer(v,road.id(),null));
+        var offer=currentSurveyOffer(p,road);
         var rows=Arrays.stream(RoadStyle.values()).map(style->row(style.label,
-            style.minWidth+"–"+style.maxWidth+" blocks"+(style==road.style()?" | Current design":""),
-            "vw surveywidth "+style.name(),style==road.style())).toList();
-        String detail="Choose survey width | Grading: "+road.grading().label;
-        if(menu(p,"survey",road.name(),detail,rows,List.of(action("Choose another road","vw surveyroads"))))return;
-        var buttons=new ArrayList<ActionButton>();
-        for(var style:RoadStyle.values())buttons.add(SurveyDialogs.button(style.label+" ("+style.minWidth+"–"+style.maxWidth+")","/vw surveywidth "+style.name()));
-        buttons.add(SurveyDialogs.button("Back","/vw surveyroads"));
-        SurveyDialogs.open(p,"Survey width",road.name()+" — "+detail,List.of(),buttons);
+            style.minWidth+"–"+style.maxWidth+" blocks","vw surveywidth "+style.name(),style==offer.style)).toList();
+        surveyMenu(p,"Road width",road.name(),rows,List.of(action("Back to survey setup","vw surveysetup")));
+    }
+    private void surveyGrades(ServerPlayer p){
+        var road=active(p);var offer=currentSurveyOffer(p,road);
+        var rows=Arrays.stream(GradingMode.values()).map(grade->row(grade.label,
+            gradingDescription(grade),"vw surveygrade "+grade.name(),grade==offer.grading)).toList();
+        surveyMenu(p,"Terrain grading",road.name(),rows,List.of(action("Back to survey setup","vw surveysetup")));
+    }
+    private static String gradingDescription(GradingMode grading){
+        return switch(grading){
+            case MINIMAL -> "Follow the existing surface";
+            case MODERATE -> "Allow up to one block of cut or fill";
+            case EXTENSIVE -> "Allow deeper cuts and fills";
+        };
     }
     private void chooseSurveyWidth(ServerPlayer p,RoadStyle style){
-        var v=candidate(p);var road=active(p);var offer=surveyOffers.get(p.getUUID());
-        if(offer==null||!offer.roadId.equals(road.id())||!eligibleSurvey(p,road))throw new IllegalStateException("Choose a road first.");
-        surveyOffers.put(p.getUUID(),new SurveyOffer(v,road.id(),style));
-        String detail=style.label+" ("+style.minWidth+"–"+style.maxWidth+" blocks) | "+feeLabel(p,road,style);
-        int recruitment=p.isCreative()?0:employment.recruitment(p,v,road);
+        var road=active(p);var offer=currentSurveyOffer(p,road);
+        surveyOffers.put(p.getUUID(),new SurveyOffer(offer.villager,road.id(),style,offer.grading));
+        surveySetup(p,road,"");
+    }
+    private void chooseSurveyGrade(ServerPlayer p,GradingMode grading){
+        var road=active(p);var offer=currentSurveyOffer(p,road);
+        surveyOffers.put(p.getUUID(),new SurveyOffer(offer.villager,road.id(),offer.style,grading));
+        surveySetup(p,road,"");
+    }
+    private void surveySetup(ServerPlayer p,RoadProject road,String problem){
+        var offer=currentSurveyOffer(p,road);
+        var style=offer.style;var grading=offer.grading;
+        String detail=feeLabel(p,road,style,grading);
+        int recruitment=p.isCreative()?0:employment.recruitment(p,offer.villager,road);
         if(recruitment>0)detail+=" + "+recruitment+" recruitment";
-        boolean relocation=employment.canRelocate(v,road);
-        var actions=new ArrayList<RoadMenuPayload.Row>();var buttons=new ArrayList<ActionButton>();
+        boolean relocation=employment.canRelocate(offer.villager,road);
+        var rows=new ArrayList<RoadMenuPayload.Row>();
+        if(!problem.isEmpty())rows.add(row("No buildable route · no charge",problem,"",true));
+        rows.add(row("Width · "+style.label,style.minWidth+"–"+style.maxWidth+" blocks · Click to change","vw surveywidths",false));
+        rows.add(row("Grading · "+grading.label,gradingDescription(grading)+" · Click to change","vw surveygrades",false));
+        var actions=new ArrayList<RoadMenuPayload.Row>();
         actions.add(action(relocation?"Survey from current camp":"Commission survey","vw survey"));
-        buttons.add(SurveyDialogs.button(relocation?"Survey from current camp":"Commission survey","/vw survey"));
-        if(relocation){
-            actions.add(action("Relocate & survey","vw surveyrelocate"));buttons.add(SurveyDialogs.button("Relocate & survey","/vw surveyrelocate"));
-            detail+=" | Choose where the worker will camp";
-        }
-        actions.add(action("Change width","vw surveywidths"));actions.add(action("Choose another road","vw surveyroads"));
-        buttons.add(SurveyDialogs.button("Change width","/vw surveywidths"));
-        if(menu(p,"survey","Confirm survey",road.name()+" — "+detail,
-            List.of(row(style.label,"Width-aware routing | "+road.grading().label+" grading","",true)),actions))return;
-        SurveyDialogs.open(p,"Confirm survey",road.name()+" — "+detail,List.of(),buttons);
+        if(relocation)actions.add(action("Relocate & survey","vw surveyrelocate"));
+        actions.add(action("Choose another road","vw surveyroads"));
+        surveyMenu(p,road.name()+" · Survey setup",detail,rows,actions);
+    }
+    private void surveyMenu(ServerPlayer p,String title,String detail,List<RoadMenuPayload.Row> rows,List<RoadMenuPayload.Row> actions){
+        if(menu(p,"survey",title,detail,rows,actions))return;
+        var buttons=new ArrayList<ActionButton>();
+        for(var row:rows)if(!row.command().isEmpty())buttons.add(SurveyDialogs.button(row.label(),"/"+row.command()));
+        for(var action:actions)buttons.add(SurveyDialogs.button(action.label(),"/"+action.command()));
+        var description=new StringBuilder(detail);
+        for(var row:rows)description.append("\n").append(row.label()).append(" · ").append(row.detail());
+        SurveyDialogs.open(p,title,description.toString(),List.of(),buttons);
     }
     private void confirmSurvey(ServerPlayer p,boolean relocate){
         var offer=surveyOffers.get(p.getUUID());
@@ -732,9 +788,10 @@ final class SurveyService {
         var v=offer.villager;
         if(v==null||!v.isAlive()||v.level()!=p.level()||p.distanceToSqr(v)>36||!employment.eligible(p,v)||surveying(v.getUUID()))
             throw new IllegalStateException("Talk to a nearby available roadworker or unemployed villager first.");
-        if(offer.style==null)throw new IllegalStateException("Choose the road width first.");
         if(relocate&&!employment.canRelocate(v,active(p)))throw new IllegalStateException("This worker already belongs to this road's camp.");
-        commission(p,v,offer.style,relocate);surveyOffers.remove(p.getUUID());surveyCandidates.remove(p.getUUID());
+        if(!commission(p,v,offer.style,offer.grading,relocate))return;
+        surveyOffers.remove(p.getUUID());surveyCandidates.remove(p.getUUID());
+        show(p,active(p));
     }
     private static void requireCreative(ServerPlayer p){
         if(!p.isCreative())throw new IllegalStateException("Test building is Creative-only.");
@@ -757,22 +814,25 @@ final class SurveyService {
         int changes=testBuilder.apply(p,road,offer.plan,planRoad(road,p.level()));preview.remove(p.getUUID());
         message(p,"Test road placed: "+changes+" blocks changed. No payment or materials used. /vw testundo to restore.");
     }
-    private void commission(ServerPlayer p,Villager v,RoadStyle style,boolean relocate) {
+    private boolean commission(ServerPlayer p,Villager v,RoadStyle style,GradingMode grading,boolean relocate) {
         var road=active(p);
         if(road.status()!=ProjectStatus.PLANNING && road.status()!=ProjectStatus.READY) throw new IllegalStateException("Road is busy");
         if(road.markers().size()<2 || jobs.values().stream().anyMatch(j -> j.villager==v)) throw new IllegalStateException("Need two markers and an available worker");
         if(road.markers().stream().anyMatch(m -> !m.dimension().equals(p.level().dimension().identifier().toString()) ||
              !p.level().hasChunkAt(pos(m)) || !(p.level().getBlockState(pos(m)).getBlock() instanceof LightningRodBlock)))
             throw new IllegalStateException("All markers must exist in loaded chunks in this dimension");
-        int fee=road.surveyFeeFor(style)+employment.recruitment(p,v,road), total=0;
+        int fee=road.surveyFeeFor(style,grading)+employment.recruitment(p,v,road), total=0;
         var inv=p.getInventory();
         for(int i=0;i<36;i++) if(inv.getItem(i).is(Items.EMERALD)) total+=inv.getItem(i).getCount();
         if(total<fee && !p.isCreative()) throw new IllegalStateException("Survey costs "+fee+" emeralds");
         var site=new PlanningTerrain(p.level());
-        var surveyed=new SurveyRoutePlanner().plan(road.id(),road.markers(),style,road.grading(),(x,z)->surface(p.level(),x,z),site)
-            .orElseThrow(()->new IllegalStateException("No buildable "+style.label+" route in loaded terrain. Try a narrower style, more grading, or adjust waypoints. No fee charged."));
-        var route=surveyed.route();
-        var proposed=addLighting(road,route,surveyed.plan(),p.level());
+        var surveyed=new SurveyRoutePlanner().plan(road.id(),road.markers(),style,grading,(x,z)->surface(p.level(),x,z),site);
+        if(surveyed.isEmpty()){
+            surveySetup(p,road,grading==GradingMode.EXTENSIVE?"Try a narrower road or adjust waypoints.":"Try more grading, a narrower road, or adjust waypoints.");
+            return false;
+        }
+        var route=surveyed.get().route();
+        var proposed=addFeatures(road,route,surveyed.get().plan(),p.level(),style);
 
         // Take a snapshot of touched slots so a synchronous storage failure refunds payment.
         var before=new HashMap<Integer,net.minecraft.world.item.ItemStack>();
@@ -782,12 +842,13 @@ final class SurveyService {
                 before.put(i,stack.copy()); int n=Math.min(fee,stack.getCount()); stack.shrink(n); fee-=n;
             }
         }
-        try { if(relocate)employment.relocateForSurvey(p,v,road,registry,proposed);else employment.hire(p,v,road,registry,proposed);road.configure(style,road.grading()); road.beginSurvey(); road.clearConstructionPlan(); save(); } catch(RuntimeException e) {
+        try { if(relocate)employment.relocateForSurvey(p,v,road,registry,proposed);else employment.hire(p,v,road,registry,proposed);road.configure(style,grading); road.beginSurvey(); road.clearConstructionPlan(); save(); } catch(RuntimeException e) {
             before.forEach(inv::setItem); inv.setChanged(); throw e;
         }
         inv.setChanged();
         jobs.put(road.id(),new SurveyJob(road,v,route,0,0));
         message(p,"Survey commissioned"+(p.isCreative()?" (Creative: no emeralds consumed)":"")+(relocate?". Worker will pack, relocate and set up camp before surveying.":". Worker is checking a "+style.label+" route."));
+        return true;
     }
     private RoadPlanner.Surface surface(ServerLevel level,int x,int z) {
         var terrain=new PlanningTerrain(level);
@@ -804,13 +865,20 @@ final class SurveyService {
         return new RoadPlanner.Surface(y,ground.id().equals("minecraft:dirt_path")?1:2);
     }
     private static void releaseWorker(Villager v) {
-        WorkerTravel.stop(v);v.getNavigation().stop(); v.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+        SurveyActivity.release(v);WorkerTravel.stop(v);v.getNavigation().stop(); v.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
     }
     private static int previewColor(ConstructionPlan.Cell cell,PlanningTerrain terrain) {
         if(cell.status()==ConstructionPlan.Status.MARKER)
             return terrain.block(cell.x(),cell.y(),cell.z()).id().contains("lightning_rod") ||
                 terrain.block(cell.x(),cell.y()-1,cell.z()).id().contains("lightning_rod")?0xFFF35A:0xFF3333;
         if(cell.status()!=ConstructionPlan.Status.READY)return 0xFF3333;
+        if(cell.material()==RoadMaterial.RETAINING_WALL){
+            for(var task:cell.tasks()){
+                String actual=terrain.block(task.x(),task.y(),task.z()).id();
+                if(!actual.equals(task.expected())&&!actual.equals(task.result()))return 0xFF3333;
+            }
+            return 0xBA86EE;
+        }
         if(cell.material()==RoadMaterial.ROAD_LIGHT){
             if(!terrain.sturdy(cell.x(),cell.y()-1,cell.z()))return 0xFF3333;
             for(int y=cell.y();y<=cell.y()+1;y++){
@@ -825,7 +893,7 @@ final class SurveyService {
         int expectedHeight=cell.y();
         for(var task:cell.tasks()){
             if(task.kind()==ConstructionPlan.Kind.CUT)expectedHeight=Math.max(expectedHeight,task.y()+1);
-            if(task.kind()==ConstructionPlan.Kind.FILL)expectedHeight=Math.min(expectedHeight,task.y());
+            if(task.kind()==ConstructionPlan.Kind.FILL||task.kind()==ConstructionPlan.Kind.RETAIN_FILL)expectedHeight=Math.min(expectedHeight,task.y());
         }
         if(terrain.height(cell.x(),cell.z()).orElse(Integer.MIN_VALUE)!=expectedHeight)return 0xFF3333;
         if(cell.tasks().isEmpty()&&!terrain.block(cell.x(),cell.y()-1,cell.z()).id().equals(cell.material().id))return 0xFF3333;
@@ -835,6 +903,8 @@ final class SurveyService {
             boolean plannedClear=cell.tasks().stream().anyMatch(t->t.y()==at&&t.result().equals("minecraft:air"));
             if(!plannedClear&&terrain.block(cell.x(),y,cell.z()).kind()!=ConstructionPlanner.BlockKind.AIR)return 0xFF3333;
         }
+        if(cell.tasks().stream().anyMatch(t->t.kind()==ConstructionPlan.Kind.SLAB))return 0x42E0DC;
+        if(cell.tasks().stream().anyMatch(t->t.kind()==ConstructionPlan.Kind.RETAIN_FILL||t.kind()==ConstructionPlan.Kind.RETAIN_CUT))return 0xBA86EE;
         if(cell.tasks().stream().anyMatch(t->t.kind()==ConstructionPlan.Kind.CUT))return 0xFF8B24;
         if(cell.tasks().stream().anyMatch(t->t.kind()==ConstructionPlan.Kind.FILL))return 0x44AFFF;
         return switch(cell.material()){
@@ -844,6 +914,7 @@ final class SurveyService {
             case MUD_BRICKS -> 0xBD7765;
             case STONE -> 0xB8BDC5;
             case ROAD_LIGHT -> 0xFFCE38;
+            case RETAINING_WALL -> 0xBA86EE;
         };
     }
     void tick(MinecraftServer server) {
@@ -867,7 +938,7 @@ final class SurveyService {
         preview.removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         for(var id:List.copyOf(jobs.keySet())) {
             var j=jobs.get(id); var v=j.villager; var point=j.route.get(j.index);
-            if(employment.travelling(v.getUUID()))continue;
+            if(employment.travelling(v.getUUID())){SurveyActivity.release(v);continue;}
             if(!v.isAlive() || v.isRemoved() || !WorkerProfession.isWorker(v)) {
                 releaseWorker(v); j.road.finishSurvey(false); jobs.remove(id); save();
                 var owner=server.getPlayerList().getPlayer(j.road.owner()); if(owner!=null) message(owner,"Survey interrupted; retry the same road settings for free."); continue;
@@ -884,7 +955,7 @@ final class SurveyService {
                 index=Math.min(index+2,j.route.size()-1);
             }
             point=j.route.get(index);
-            if(!v.isSleeping() && !v.isOnFire() && v.getLastHurtByMob()==null) {
+            if(v.level() instanceof ServerLevel level && SurveyActivity.claim(level,v)) {
                 WorkerTravel.walk(v,new BlockPos(point.x(),point.y(),point.z()),.65f,1);
             }
             jobs.put(id,new SurveyJob(j.road,v,j.route,index,j.elapsed+1));
@@ -901,7 +972,7 @@ final class SurveyService {
                 cellIndex++;
                 if(p.distanceToSqr(cell.x()+.5,cell.y(),cell.z()+.5)>48*48||!p.level().hasChunk(cell.x()>>4,cell.z()>>4))continue;
                 int color=road.work().isPresent()&&road.work().get().done(cellIndex)==cell.tasks().size()&&cell.status()==ConstructionPlan.Status.READY?0x6EE7A0:previewColor(cell,terrain);
-                int displayY=cell.material()==RoadMaterial.ROAD_LIGHT?cell.y()+1:Math.max(cell.y(),terrain.height(cell.x(),cell.z()).orElse(cell.y()));
+                int displayY=cell.material()==RoadMaterial.ROAD_LIGHT?cell.y()+1:cell.material()==RoadMaterial.RETAINING_WALL?cell.tasks().getLast().y()+1:Math.max(cell.y(),terrain.height(cell.x(),cell.z()).orElse(cell.y()));
                 p.level().sendParticles(p,new DustParticleOptions(color,.9f),false,false,
                     cell.x()+.5,displayY+.15,cell.z()+.5,1,0,0,0,0);
                 if(++rendered>=1200)break;

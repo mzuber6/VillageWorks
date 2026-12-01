@@ -11,12 +11,12 @@ import net.minecraft.network.chat.Component;
 final class PlanningScreen extends Screen {
     private static final int WHITE=0xFFF2F5F3,MUTED=0xFFABB8B4,ACCENT=0xFF8CDBA9,PANEL=0xF51C2528,CARD=0xFF283437;
     private final PlanningPayload data;
-    private boolean estimate;
+    private int tab;
     private int scroll;
-    PlanningScreen(PlanningPayload data,boolean estimate){
-        super(Component.literal("Construction planning"));this.data=data;this.estimate=estimate;
+    PlanningScreen(PlanningPayload data,int tab){
+        super(Component.literal("Construction planning"));this.data=data;this.tab=tab;
     }
-    boolean estimateTab(){return estimate;}
+    int tab(){return tab;}
     private int left(){return Math.max(8,width/2-220);}
     private int right(){return Math.min(width-8,width/2+220);}
     private int mid(){return (left()+right())/2;}
@@ -29,9 +29,11 @@ final class PlanningScreen extends Screen {
     }
     @Override protected void init(){
         int l=left()+10,r=right()-10,half=(r-l-8)/2;
-        button("Design",l,top()+37,half,20,()->switchTab(false),estimate);
-        button("Estimate",l+half+8,top()+37,half,20,()->switchTab(true),!estimate);
-        if(!estimate){
+        int third=(r-l-8)/3;
+        button("Design",l,top()+37,third,20,()->switchTab(0),tab!=0);
+        button("Features",l+third+4,top()+37,third,20,()->switchTab(1),tab!=1);
+        button("Estimate",l+2*(third+4),top()+37,third,20,()->switchTab(2),tab!=2);
+        if(tab==0){
             int step=Math.max(12,Math.min(22,(contentBottom()-contentTop()-13)/4));
             int y=contentTop()+13;
             for(var style:RoadStyle.values()){
@@ -44,6 +46,11 @@ final class PlanningScreen extends Screen {
                 button(label,l+half+8,y,half,step-2,()->command("vw grading "+grade.name()),!grade.name().equals(data.grading()));y+=step;
             }
             button("Lights: "+(data.lighting()?"ON":"OFF"),l+half+8,y,half,step-2,()->command("vw lighting "+!data.lighting()),true);
+        }else if(tab==1){
+            int y=contentTop()+13,step=Math.max(16,Math.min(24,(contentBottom()-y)/3));
+            button("Lights: "+(data.lighting()?"ON":"OFF"),l,y,r-l,step-2,()->command("vw lighting "+!data.lighting()),true);
+            button("Slab transitions: "+(data.slabs()?"ON":"OFF"),l,y+step,r-l,step-2,()->command("vw slabs "+!data.slabs()),true);
+            button("Retaining walls: "+(data.walls()?"ON":"OFF"),l,y+2*step,r-l,step-2,()->command("vw walls "+!data.walls()),true);
         }
         int quarter=(r-l-12)/4;
         button("Back",l,bottom()-25,quarter,20,()->command("vw details"),true);
@@ -51,7 +58,7 @@ final class PlanningScreen extends Screen {
         button(data.preview()?"Hide preview":"Preview",l+2*(quarter+4),bottom()-25,quarter,20,()->{command("vw preview");onClose();},data.ready());
         button("Construct",l+3*(quarter+4),bottom()-25,quarter,20,()->command("vw construction"),data.ready());
     }
-    private void switchTab(boolean next){
+    private void switchTab(int next){
         if(minecraft!=null)minecraft.setScreenAndShow(new PlanningScreen(data,next));
     }
     private void command(String command){if(minecraft!=null&&minecraft.player!=null)minecraft.player.connection.sendCommand(command);}
@@ -60,7 +67,7 @@ final class PlanningScreen extends Screen {
         g.fill(l,t,r,b,PANEL);g.fill(l,t,r,t+3,ACCENT);
         g.text(font,"VILLAGE WORKS  /  PLANNING",l+10,t+9,ACCENT);
         g.text(font,font.plainSubstrByWidth(data.road(),r-l-20),l+10,t+22,WHITE);
-        if(!estimate){
+        if(tab==0){
             g.text(font,"ROAD STYLE",l+10,ct,ACCENT);
             g.text(font,"TERRAIN GRADING",m+4,ct,ACCENT);
             int desc=ct+106;
@@ -80,6 +87,8 @@ final class PlanningScreen extends Screen {
                 g.text(font,font.plainSubstrByWidth(style,r-l-32),l+16,desc+7,WHITE);
                 g.text(font,font.plainSubstrByWidth(grade,r-l-32),l+16,desc+20,MUTED);
             }
+        }else if(tab==1){
+            g.text(font,"OPTIONAL ROAD FEATURES",l+10,ct,ACCENT);
         }else{
             g.fill(l+10,ct,r-10,cb,CARD);
             g.enableScissor(l+12,ct+2,r-12,cb-2);
@@ -108,7 +117,7 @@ final class PlanningScreen extends Screen {
     }
     private int totalHeight(){return 8+3*27+13*(Math.max(1,data.overview().size())+Math.max(1,data.materials().size())+Math.max(1,data.issues().size()));}
     @Override public boolean mouseScrolled(double x,double y,double h,double v){
-        if(!estimate)return false;
+        if(tab!=2)return false;
         scroll=Math.max(0,Math.min(Math.max(0,totalHeight()-(contentBottom()-contentTop())),scroll-(int)(v*26)));return true;
     }
     @Override public boolean isPauseScreen(){return false;}

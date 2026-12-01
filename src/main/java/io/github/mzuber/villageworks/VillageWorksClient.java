@@ -11,8 +11,8 @@ public final class VillageWorksClient implements ClientModInitializer {
             context.client().execute(()->context.client().setScreenAndShow(new RoadMenuScreen(payload))));
         ClientPlayNetworking.registerGlobalReceiver(PlanningPayload.TYPE,(payload,context)->
             context.client().execute(()->{
-                boolean estimate=context.client().gui.screen() instanceof PlanningScreen screen && screen.estimateTab();
-                context.client().setScreenAndShow(new PlanningScreen(payload,estimate));
+                int tab=context.client().gui.screen() instanceof PlanningScreen screen?screen.tab():0;
+                context.client().setScreenAndShow(new PlanningScreen(payload,tab));
             }));
     }
 }

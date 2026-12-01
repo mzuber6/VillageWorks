@@ -576,12 +576,13 @@ Version numbers below identify milestone families, not fixed patch releases.
 |---|---|---|
 | 5A (0.5.1) | Multiple builders on one road | Exclusive section/cell claims, individual cargo and progress, shared camp inventories, no duplicate labor or block edits; wait/skip missing materials, pause, restart, replacement, return cargo. |
 | 5B (0.5.2) | Roadside lighting | Configurable default-on birch fence/torch placement, approximately 16-block alternating spacing, avoid obstructions/markers/intersections; preview, cost and real material consumption. |
-| 5C (0.5.3) | Stairs and retaining walls | Terrain-aware planned stairs and optional walls on steep cuts/fills; walkable grades, supported blocks, protected terrain, preview and directional block states. |
-| 5D (0.5.4) | Custom material palettes | Player-selectable permitted road and edge materials with predictable weighted mixes; validation, estimate and preview, existing style defaults unchanged. |
-| 5E (0.5.5) | Road maintenance, repair and upgrades | Keep durable completed footprint; detect damage, commission targeted repairs or full/segment upgrades, preserve intact blocks and prior progress; no silent replan of paid work. |
-| 5F (0.5.6) | Extensions and intersections | Extend completed roads from waypoints; blend crossings and shared surfaces safely without overwriting another owner's work; incremental cost and construction. |
-| 5G (0.5.7) | Bridges | Explicit surveyed water crossings with suitable supports, decking, approach clearance and materials; preserve water and navigation where possible, safely execute from reachable work positions. |
-| 5H (0.5.8) | Tunnels | Explicit surveyed underground routes, clearance/profile, excavation/support, entry/exit and protection checks; bounded execution and recovery of excavated materials. |
+| 5C (0.5.3) | Slab transitions and retaining walls | Terrain-aware half-step slab transitions instead of stair blocks, optional walls on steep cuts/fills; walkable grades, supported blocks, protected terrain, preview and correct block states. |
+| 5D (0.5.4) | Selective tree clearing and replanting | Favor short detours and natural grades, preview trees proposed for removal, and replant approved trees outside the road footprint. |
+| 5E (0.5.5) | Custom material palettes | Player-selectable permitted road and edge materials with predictable weighted mixes; validation, estimate and preview, existing style defaults unchanged. |
+| 5F (0.5.6) | Road maintenance, repair and upgrades | Keep durable completed footprint; detect damage, commission targeted repairs or full/segment upgrades, preserve intact blocks and prior progress; no silent replan of paid work. |
+| 5G (0.5.7) | Extensions and intersections | Extend completed roads from waypoints; blend crossings and shared surfaces safely without overwriting another owner's work; incremental cost and construction. |
+| 5H (0.5.8) | Bridges | Explicit surveyed water crossings with suitable supports, decking, approach clearance and materials; preserve water and navigation where possible, safely execute from reachable work positions. |
+| 5I (0.5.9) | Tunnels | Explicit surveyed underground routes, clearance/profile, excavation/support, entry/exit and protection checks; bounded execution and recovery of excavated materials. |
 
 Implementation order starts with 5A because the single-worker construction
 foundation is already tested and shared-camp inventory/claim correctness
@@ -680,3 +681,86 @@ subphase; do not silently expand its scope to Phase 6 professions.
   passed. Keep existing broader multiplayer/load and crash-consistency
   limitations tracked. Commit locally; user retains control of push.
 - Next: 5C terrain-aware stairs and retaining walls.
+
+### Phase 5C design refinement — prefer slabs over stairs
+- User prefers slab transitions over stair blocks for paths, especially jungle
+  slabs and mud brick slabs. Replace the proposed automatic stairs with
+  supported bottom-slab half-steps at suitable one-block road elevation
+  transitions, preserving the graded road surface below and clear headroom.
+  Use vanilla jungle slabs and mud brick slabs; Minecraft 26.2 has no
+  vanilla packed mud slab. Proposed style defaults: jungle for footpaths
+  and country trails, mud brick for country/town roads. Keep slab transitions
+  optional; retaining walls remain a separate default-off option.
+- No surrounding terrain landscaping; skip unsafe or incompatible slab
+  sites rather than force placement. Include all new blocks in plan preview,
+  materials, labor, worker execution and persistent plan. General custom
+  palettes are scheduled for Phase 5E. Implementation pending user go-ahead.
+
+### Phase 5C first playable slab and retaining wall preview — 0.5.3
+- User approved implementation of slab transitions (not stairs) and optional
+  retaining walls. New roads default slabs on, walls off; v7 roads reads
+  v1–v6, migrates both features off to preserve legacy plans; employment
+  v3 unchanged. Features tab in planning, toggle without survey fee, paid
+  plans locked. Style defaults jungle slabs for footpath/country trail,
+  mud brick slabs for country/town road; no vanilla packed mud slab.
+- GradeFeatures augments existing base plan before lighting. Slab task
+  appended to the lower road cell after paving, on suitable one-block rise
+  or drop with longitudinal level approach. Correct dry bottom slab,
+  preserve original surface, three-block clearance prior to slab, avoid
+  marker/other road/camp columns. Skip continuous steep stair-step slopes
+  where half-block placement would worsen access; no regrading here.
+- Optional stone-brick retaining faces only on actual graded 2–4 block
+  differences: exposed natural face beside a cut is replaced with full
+  stone bricks; exposed foundation fill below the road surface uses stone
+  bricks instead of dirt. Never replace final surface or hidden fill;
+  unsupported/protected/unloaded/reserved or very large drop sites skipped.
+  No additional terrain grading outside road footprint; intentional
+  opt-in veneer is the only adjacent soil replacement.
+- SLAB, RETAIN_CUT, RETAIN_FILL task kinds (4 units each) use real materials,
+  worker claim/column dependencies and existing recovery rules. Runtime
+  checks road surface support, exact slab type, headroom, wall foundation,
+  protected objects and other road/camp overlap; changed sites stop safely.
+  Estimate lists quantities, turquoise slab and purple wall preview;
+  existing light features avoid wall cells. Creative testbuild recomputes
+  same feature plan and supports undo.
+- GradeFeaturesTest checks ascent/descent across lanes, style material,
+  continuous slope skip, third-block clearance, reservations, cut veneer,
+  fill support, existing terrain/no-cut skip, toggles, paid lock and v7
+  persistence. Existing suites retained incl planning payload codec and
+  v4 migration. First test build awaiting actual gameplay verification;
+  the 0.5.3.1 follow-up supersedes this preview.
+
+### Phase 5C follow-up — 0.5.3.1
+- Survey setup shows width, grading, fee and camp choice. Preflight uses both
+  selected settings. A route failure reopens setup without charging or changing
+  the road. Free interrupted-survey retries require the same width and grading.
+- Active surveying temporarily owns the villager's schedule and navigation.
+  Vanilla core danger behaviors remain active. Release returns control to the
+  regular schedule. Road details now show the next action for planning,
+  surveying and construction review.
+- Road grade scoring favors following natural terraces and weighs excavation
+  above fill. Isolated dip and bump smoothing and required clearance cuts
+  remain available. Existing editable estimates can be refreshed.
+- Optional retaining faces can cover an existing exposed natural foundation
+  below the road cap at a supported 2–4 block drop. Work stays within the
+  existing face and preserves surrounding depressions.
+- In-game follow-up: retry a route with higher grading, survey through bedtime,
+  and compare the three photographed terrain sections with a refreshed plan.
+
+5C accepted for commit. Low canopy can still cause the planner to cut a
+short trench for clearance. Phase 5D covers this case.
+
+### Phase 5D — selective tree clearing and replanting
+
+- Favor a short detour around trees and follow the natural grade where the
+  road fits under the canopy. Compare longer detours and canopy-driven
+  trenches against selectively clearing a tree.
+- Show trees proposed for removal in the construction preview and require
+  approval before the crew starts clearing. Skip trees whose logs cannot be
+  safely distinguished from player-built structures.
+- When a worker removes a tree, plant a matching sapling at a suitable spot
+  outside the full road footprint. Account for lights, walls, camps, markers,
+  and the growing tree's clearance. Flag sites with no suitable planting spot
+  in the plan.
+- Test a short detour, a tree that would otherwise force a trench, and a
+  protected structure touching a canopy. Custom palettes follow in Phase 5E.

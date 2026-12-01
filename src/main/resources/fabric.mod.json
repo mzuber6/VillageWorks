@@ -6,5 +6,6 @@
   "description": "Villager public works and infrastructure projects.",
   "environment": "*",
   "entrypoints": {"main": ["io.github.mzuber.villageworks.VillageWorks"], "client": ["io.github.mzuber.villageworks.VillageWorksClient"]},
+  "mixins": ["village_works.mixins.json"],
   "depends": {"fabric-api": "*", "fabricloader": ">=${loader_version}", "minecraft": "${minecraft_version}", "java": ">=25"}
 }

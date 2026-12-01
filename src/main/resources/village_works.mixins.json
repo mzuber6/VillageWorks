@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.github.mzuber.villageworks.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["SurveyScheduleMixin"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -106,6 +106,7 @@ public final class ConstructionPlanner {
     private record Axis(int x,int z){}
     private record Evaluation(Column column,int y){}
     private static final long BLOCKED_COST=1_000_000L;
+    private static final int CUT_COST=12;
     private static Axis normal(List<RoadPlanner.Point> route,int i){
         var before=route.get(Math.max(0,i-1));var after=route.get(Math.min(route.size()-1,i+1));
         int dx=Integer.signum(after.x()-before.x()),dz=Integer.signum(after.z()-before.z());
@@ -166,7 +167,7 @@ public final class ConstructionPlanner {
             linearGrade[i]=end==start?route.get(i).y():(int)Math.round(route.get(start).y()+
                 (route.get(end).y()-route.get(start).y())*(i-start)/(double)(end-start));
         }
-        // Common case: a clear route with a flat smoothed grade needs no search.
+        // Common case: a clear route with a flat natural grade needs no search.
         var baseline=new ArrayList<RoadPlanner.Point>();
         boolean direct=true;
         for(int i=0;i<size;i++){
@@ -180,8 +181,9 @@ public final class ConstructionPlanner {
         if(direct){
             for(int i=0;i<size&&direct;i++){
                 var cache=new HashMap<Evaluation,Long>();
-                if(score(slice(seed,route,baseline.get(i),i,style),mode,terrain,markers,cache)>=BLOCKED_COST)direct=false;
-                if(i>0&&score(connection(seed,route,baseline.get(i-1),baseline.get(i),i,style),mode,terrain,markers,cache)>=BLOCKED_COST)direct=false;
+                if(mode!=GradingMode.MINIMAL&&baseline.get(i).y()!=route.get(i).y()){direct=false;break;}
+                if(score(slice(seed,route,baseline.get(i),i,style),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
+                if(i>0&&score(connection(seed,route,baseline.get(i-1),baseline.get(i),i,style),mode,terrain,markers,cache)>=(mode==GradingMode.MINIMAL?BLOCKED_COST:CUT_COST))direct=false;
             }
             if(direct)return baseline;
         }
@@ -224,7 +226,7 @@ public final class ConstructionPlanner {
                     int dx=Math.abs(a.x()-point.x()),dz=Math.abs(a.z()-point.z()),dy=Math.abs(a.y()-point.y());
                     if(dx>2||dz>2||dy>1)continue;
                     long cost=old.cost+local+((dx>1||dz>1)?18:0)
-                        +(mode==GradingMode.MINIMAL?0:24L*dy);
+                        +(mode==GradingMode.MINIMAL?0:16L*dy);
                     if(cost>=best)continue;
                     cost+=score(connection(seed,route,a,point,i,style),mode,terrain,markers,cache);
                     // Penalize deviations in heading, including sudden side shifts.
@@ -253,8 +255,13 @@ public final class ConstructionPlanner {
                 var cell=planCell(c,t,RoadMaterial.DIRT_PATH,mode,terrain,markers.contains(c));
                 if(cell.status()==Status.MARKER)return 0L;
                 if(cell.status()!=Status.READY)return BLOCKED_COST;
-                // Earthwork is expensive, but small dips should not beat a smooth profile.
-                return cell.tasks().stream().mapToLong(task->task.kind()==Kind.CUT||task.kind()==Kind.FILL?3:1).sum();
+                // Unnecessary cuts leave a trench. Filling isolated dips is cheaper,
+                // while repeated fill still loses to following a natural terrace.
+                return cell.tasks().stream().mapToLong(task->switch(task.kind()){
+                    case CUT -> CUT_COST;
+                    case FILL -> 5;
+                    default -> 1;
+                }).sum();
             });
         }
         return result;

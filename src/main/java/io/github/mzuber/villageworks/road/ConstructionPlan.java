@@ -5,7 +5,7 @@ import java.util.*;
 public record ConstructionPlan(List<Cell> cells) {
     public ConstructionPlan {cells=List.copyOf(cells);}
     public enum Kind {
-        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1);
+        CLEAR(1), CONVERT(1), REPLACE(1), CUT(2), FILL(2), LIGHT_POST(2), LIGHT_TORCH(1), SLAB(4), RETAIN_CUT(4), RETAIN_FILL(4);
         public final int units; Kind(int units){this.units=units;}
     }
     public enum Status { READY, MARKER, BLOCKED, UNLOADED }

@@ -47,7 +47,7 @@ public final class LightingPlanner {
                 boolean edge=false;
                 for(int[] d:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}){
                     var c=footprint.get(new Column(x+d[0],z+d[1]));
-                    if(c!=null&&c.status()==Status.READY&&Math.abs(c.y()-y)<=1)edge=true;
+                    if(c!=null&&c.status()==Status.READY&&c.material()!=RoadMaterial.RETAINING_WALL&&Math.abs(c.y()-y)<=1)edge=true;
                 }
                 if(!edge||!terrain.sturdy(x,y-1,z))continue;
                 var lower=terrain.block(x,y,z);var upper=terrain.block(x,y+1,z);
