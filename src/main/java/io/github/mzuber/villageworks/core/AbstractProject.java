@@ -56,6 +56,9 @@ public abstract class AbstractProject {
         requireStatus(ProjectStatus.READY);
         status = ProjectStatus.IN_PROGRESS;
     }
+    public final void waitForMaterials(){if(status!=ProjectStatus.IN_PROGRESS&&status!=ProjectStatus.AWAITING_MATERIALS)throw new IllegalStateException("Not constructing");status=ProjectStatus.AWAITING_MATERIALS;}
+    public final void blockConstruction(){if(status!=ProjectStatus.IN_PROGRESS&&status!=ProjectStatus.AWAITING_MATERIALS)throw new IllegalStateException("Not constructing");status=ProjectStatus.BLOCKED;}
+    public final void continueConstruction(){if(status!=ProjectStatus.IN_PROGRESS&&status!=ProjectStatus.AWAITING_MATERIALS&&status!=ProjectStatus.BLOCKED&&status!=ProjectStatus.PAUSED)throw new IllegalStateException("No construction to resume");status=ProjectStatus.IN_PROGRESS;}
     public final void pause() {
         if (status != ProjectStatus.IN_PROGRESS && status != ProjectStatus.BLOCKED
                 && status != ProjectStatus.AWAITING_MATERIALS)

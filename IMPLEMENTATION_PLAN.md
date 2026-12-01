@@ -477,3 +477,117 @@ tests in a disposable world before Subair deployment.
   material recovery, work sections and schedules, progress/pause/resume,
   automatic camp relocation and bounded construction chunk tickets.
 - Phase 3 changes remain uncommitted pending the user's commit/push instruction.
+
+### Phase 4 first playable construction preview — 0.4.0
+- Phase 3 published baseline commit c0b6956; confirmed clean tracking origin
+  before Phase 4. Preserve accepted survey planning and employment/boat travel.
+- Paid construction now commissioned from road/estimate UI: choose owner
+  worker with same-dimension campsite and available assignment, quote existing
+  configurable labor, confirm, debit emeralds once (Creative labor exempt).
+  Materials are real in both game modes. One builder per road and one active
+  job per worker; survey/transfer/dismissal conflicts prevented by busy guard.
+- RoadStore format v4 reads v1–v3; frozen full construction plan plus worker ID,
+  paid labor, per-column completed task prefix, carried supply and recovery
+  counts, depot flag, relocation section, note and lifecycle state persisted.
+  Pure WorkSections partitions full footprint by nearest centerline point
+  (16-point sections) and preserves task dependencies. Independent tasks in
+  the current section may proceed without materials, but no later section is
+  started prematurely. Work performed only within 3.5 blocks of worker,
+  one planned operation per second, visible loaned shovel/pickaxe and swing.
+- Worker goes to actual camp depot to unload/withdraw bounded plain vanilla
+  item stacks; prioritizes recovered inventory and reuses carried recovery.
+  Server validates expected block ID, block entity/marker protection, headroom,
+  support and living-entity occupancy before mutation. Uses actual vanilla
+  block drops with matching loaned tool; conversion does not yield drops.
+  No unplanned block edits. If task already produces its recorded result
+  (e.g. player manually placed it), advance without consuming/duplicating items.
+  Changed/protected block or broken depot blocks job; explicit retry.
+- UI shows operation/section progress, status, labor, carried cargo and
+  remaining gross materials. Camp counts include both chests and carried
+  cargo for active job. Green progress preview for finished cells. Pause,
+  resume/retry, replace unavailable worker (paid labor retained), cancel
+  with returned cargo and preserved completed blocks; no labor refund.
+- Daytime work window (default 0–12000), return to bed/sleep at night, stop
+  on danger, resume when appropriate. Expiring bounded travel tickets hold
+  active worker, camp and immediate work position. Configurable carry limit,
+  relocation threshold, clock window, ticket center budget. At section
+  boundary, automatic relocation if camp >128 blocks from next section and
+  preference enabled, no other camp worker busy; search safe 16–32 block
+  site and reuse existing group travel/packing procedure. Notify and retain
+  old camp if unavailable. Finish returns cargo to camp before COMPLETED.
+- Java 25 direct compile and all six standalone checks passed (core, planning,
+  employment, water travel, construction execution, dialog/codec). Added
+  ConstructionTest covers section widths, independent tasks, material
+  debits, persistence/restart state, pause/retry, replacement and cancellation.
+  Jar build/libs/village-works-0.4.0-phase4-preview.jar.
+- In-game acceptance checklist in README. Physical block/chest actions,
+  schedules, long-distance relocation, navigation and multiplayer/load must
+  be verified in a disposable world; no claim of Phase 4 completion yet.
+  Existing cross-save crash-atomicity debt remains (synchronous task and
+  depot save failures restore prior data where practical), custom item
+  component drops are unsupported and pause instead of discarding them,
+  all-dead transit recovery outstanding. Paused-job replanning/upgrades,
+  multiworker execution, bridges, tunnels, lighting deferred; never silently
+  replan a paid partially-built road. No commit/push pending user testing.
+
+### Phase 4 refinement — 0.4.1
+- User reported 0.4.0 worked well but chest hover labels sometimes lag,
+  builders stopped at the first material-starved section (coarse dirt only
+  test), and a relocating survey worker's boat got stuck at a diagonal
+  shoreline corner.
+- Split focused chest labels into an independent every-server-tick check
+  using one exact block raycast per player and packet updates only when focus
+  changes; persistent camp/road names retain once-per-second scanning.
+- User supersedes strict first-unfinished-section scheduling: first actionable
+  section across the entire plan, with per-column task dependency prefixes
+  preserved. Depot gathers across remaining sections, retaining usable
+  carried stock; when all executable operations are exhausted, check both
+  chests before waiting. Refill enables earlier skipped operations. Section
+  checkpoints still govern automatic relocation; this can mean revisiting
+  earlier sections after supplies arrive. Regression covers only coarse
+  dirt supplied for later sections while earlier ones require dirt.
+- Boat routing samples hull-width clearance at waterline, follows closer
+  cardinal waypoints, slides along an unobstructed axis, can dock at suitable
+  adjacent diagonal bank with open corner, and detects no progress for 30
+  ticks, temporarily avoiding the stuck target and replanning. Boats never
+  teleport; no guarantee for physically impassable/narrow channels.
+  Tests cover detour around blocked final water cell and open/sealed corners.
+- Save format unchanged. Await in-game confirmation of these changes.
+
+### Phase 4 acceptance
+- User requested committing Phase 4 at version 0.4.1 and splitting Phase 5
+  into smaller milestones. Phase 4 is accepted for progression; all six
+  automated suites passed. User reported 0.4.0 worked well; the three
+  0.4.1 refinements have automated coverage, but a separate in-game
+  confirmation of those fixes was not explicitly reported.
+- Known limitations remain tracked: crash consistency, all-dead transit
+  recovery, difficult navigation, and multiplayer/load validation.
+- Commit Phase 4 locally; user handles push (no automatic push).
+
+## Phase 5 — incremental advanced infrastructure roadmap
+
+Each subphase gets its own implementation checkpoint, test JAR, automated
+regressions and in-game acceptance before the next begins. Preserve existing
+roads and saves; new construction types require explicit player consent,
+validated plans, accurate material/labor quotes and physical worker execution.
+Version numbers below identify milestone families, not fixed patch releases.
+
+| Subphase | Scope | Acceptance focus |
+|---|---|---|
+| 5A (0.5.1) | Multiple builders on one road | Exclusive section/cell claims, individual cargo and progress, shared camp inventories, no duplicate labor or block edits; wait/skip missing materials, pause, restart, replacement, return cargo. |
+| 5B (0.5.2) | Roadside lighting | Configurable default-on birch fence/torch placement, approximately 16-block alternating spacing, avoid obstructions/markers/intersections; preview, cost and real material consumption. |
+| 5C (0.5.3) | Stairs and retaining walls | Terrain-aware planned stairs and optional walls on steep cuts/fills; walkable grades, supported blocks, protected terrain, preview and directional block states. |
+| 5D (0.5.4) | Custom material palettes | Player-selectable permitted road and edge materials with predictable weighted mixes; validation, estimate and preview, existing style defaults unchanged. |
+| 5E (0.5.5) | Road maintenance, repair and upgrades | Keep durable completed footprint; detect damage, commission targeted repairs or full/segment upgrades, preserve intact blocks and prior progress; no silent replan of paid work. |
+| 5F (0.5.6) | Extensions and intersections | Extend completed roads from waypoints; blend crossings and shared surfaces safely without overwriting another owner's work; incremental cost and construction. |
+| 5G (0.5.7) | Bridges | Explicit surveyed water crossings with suitable supports, decking, approach clearance and materials; preserve water and navigation where possible, safely execute from reachable work positions. |
+| 5H (0.5.8) | Tunnels | Explicit surveyed underground routes, clearance/profile, excavation/support, entry/exit and protection checks; bounded execution and recovery of excavated materials. |
+
+Implementation order starts with 5A because the single-worker construction
+foundation is already tested and shared-camp inventory/claim correctness
+is foundational for larger projects. Lighting precedes geometry additions;
+palettes and maintenance follow, then network extensions and major
+structures. Bridges and tunnels are intentionally separate milestones
+because each requires distinct planning, preview and physical task execution.
+Revisit unresolved navigation and recovery issues when relevant to a
+subphase; do not silently expand its scope to Phase 6 professions.

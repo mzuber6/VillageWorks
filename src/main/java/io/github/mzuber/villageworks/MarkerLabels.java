@@ -21,7 +21,30 @@ final class MarkerLabels {
     private record Label(int entityId,String text) {}
     private record Viewer(ServerPlayer player,String dimension,Map<RoadMarker,Label> labels) {}
     private final Map<UUID,Viewer> viewers=new HashMap<>();
+    private record Hover(ServerPlayer player,RoadMarker marker,Label label){}
+    private final Map<UUID,Hover> hovering=new HashMap<>();
+    private Map<RoadMarker,String> chests=Map.of();
+    void updateHover(MinecraftServer server){
+        hovering.keySet().removeIf(id->server.getPlayerList().getPlayer(id)==null);
+        for(var p:server.getPlayerList().getPlayers()){
+            RoadMarker wanted=null;String text=null;
+            if(!chests.isEmpty()&&p.pick(8,1,false) instanceof net.minecraft.world.phys.BlockHitResult hit&&hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK){
+                var pos=hit.getBlockPos();var key=new RoadMarker(p.level().dimension().identifier().toString(),pos.getX(),pos.getY(),pos.getZ());
+                if(chests.containsKey(key)&&p.level().hasChunkAt(pos)&&p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.ChestBlock){
+                    wanted=key;text=chests.get(key);
+                }
+            }
+            var old=hovering.get(p.getUUID());
+            if(old!=null&&(old.player!=p||!old.marker.equals(wanted)||!old.label.text.equals(text))){
+                remove(p,List.of(old.label));hovering.remove(p.getUUID());old=null;
+            }
+            if(old==null&&wanted!=null)hovering.put(p.getUUID(),new Hover(p,wanted,spawn(p,wanted,text)));
+        }
+    }
     void update(MinecraftServer server,ProjectRegistry registry,Map<RoadMarker,String> campLabels) {
+        var chestMap=new HashMap<RoadMarker,String>();
+        for(var entry:campLabels.entrySet())if(entry.getValue().equals("Supply chest")||entry.getValue().equals("Recovered materials chest"))chestMap.put(entry.getKey(),entry.getValue());
+        chests=Map.copyOf(chestMap);
         viewers.keySet().removeIf(id->server.getPlayerList().getPlayer(id)==null);
         for(var p:server.getPlayerList().getPlayers()) {
             String dim=p.level().dimension().identifier().toString();
@@ -44,10 +67,7 @@ final class MarkerLabels {
             for(var entry:campLabels.entrySet()){
                 var m=entry.getKey();var pos=new BlockPos(m.x(),m.y(),m.z());
                 if(m.dimension().equals(dim)&&p.distanceToSqr(m.x()+.5,m.y()+.5,m.z()+.5)<=32*32&&p.level().hasChunkAt(pos)&&
-                    (p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.CampfireBlock ||
-                     (p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.ChestBlock &&
-                     p.distanceToSqr(m.x()+.5,m.y()+.5,m.z()+.5)<=8*8 &&
-                     p.pick(8,1,false) instanceof net.minecraft.world.phys.BlockHitResult hit&&hit.getBlockPos().equals(pos))))
+                    p.level().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.CampfireBlock)
                     wanted.put(m,entry.getValue());
             }
             var current=viewer.labels;
@@ -81,6 +101,7 @@ final class MarkerLabels {
         for(var p:server.getPlayerList().getPlayers()) {
             var viewer=viewers.get(p.getUUID());if(viewer!=null)remove(p,viewer.labels.values());
         }
-        viewers.clear();
+        for(var p:server.getPlayerList().getPlayers()){var h=hovering.get(p.getUUID());if(h!=null)remove(p,List.of(h.label));}
+        viewers.clear();hovering.clear();chests=Map.of();
     }
 }

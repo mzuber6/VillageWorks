@@ -44,10 +44,11 @@ final class PlanningScreen extends Screen {
                 button(label,l+half+8,y,half,step-2,()->command("vw grading "+grade.name()),!grade.name().equals(data.grading()));y+=step;
             }
         }
-        int third=(r-l-8)/3;
-        button("Back",l,bottom()-25,third,20,()->command("vw details"),true);
-        button("Refresh",l+third+4,bottom()-25,third,20,()->command("vw estimate"),data.ready());
-        button(data.preview()?"Hide preview":"Show preview",l+2*(third+4),bottom()-25,third,20,()->{command("vw preview");onClose();},data.ready());
+        int quarter=(r-l-12)/4;
+        button("Back",l,bottom()-25,quarter,20,()->command("vw details"),true);
+        button("Refresh",l+quarter+4,bottom()-25,quarter,20,()->command("vw estimate"),data.ready());
+        button(data.preview()?"Hide preview":"Preview",l+2*(quarter+4),bottom()-25,quarter,20,()->{command("vw preview");onClose();},data.ready());
+        button("Construct",l+3*(quarter+4),bottom()-25,quarter,20,()->command("vw construction"),data.ready());
     }
     private void switchTab(boolean next){
         if(minecraft!=null)minecraft.setScreenAndShow(new PlanningScreen(data,next));

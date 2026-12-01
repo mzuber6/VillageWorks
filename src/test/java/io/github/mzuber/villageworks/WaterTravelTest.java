@@ -32,6 +32,26 @@ public final class WaterTravelTest {
             return new WaterTravel.Cell(new BlockPos(x,x==7?64:65,z),x==7);
         });
         check(!accessibleLanding.isEmpty()&&!accessibleLanding.getLast().water());
+        // Simulated hull obstruction in the direct final water cell:
+        // find a different shoreline approach rather than retry that corner.
+        var detour=WaterTravel.route(new BlockPos(0,64,0),new BlockPos(5,65,0),(x,z)->{
+            if(x<0||x>5||Math.abs(z)>2||(x==4&&z==0))return null;
+            boolean water=x<5;return new WaterTravel.Cell(new BlockPos(x,water?64:65,z),water);
+        });
+        check(!detour.isEmpty()&&!detour.getLast().water());
+        check(detour.stream().noneMatch(c->c.pos().getX()==4&&c.pos().getZ()==0));
+        var corner=WaterTravel.route(new BlockPos(0,64,0),new BlockPos(1,65,1),(x,z)->{
+            if(x==0&&z==0||x==0&&z==1)return new WaterTravel.Cell(new BlockPos(x,64,z),true);
+            if(x==1&&z==1)return new WaterTravel.Cell(new BlockPos(x,65,z),false);
+            return null;
+        });
+        check(!corner.isEmpty()&&!corner.getLast().water());
+        var sealedCorner=WaterTravel.route(new BlockPos(0,64,0),new BlockPos(1,65,1),(x,z)->{
+            if(x==0&&z==0)return new WaterTravel.Cell(new BlockPos(x,64,z),true);
+            if(x==1&&z==1)return new WaterTravel.Cell(new BlockPos(x,65,z),false);
+            return null;
+        });
+        check(sealedCorner.isEmpty());
         var dry=WaterTravel.route(start,goal,(x,z)->new WaterTravel.Cell(new BlockPos(x,65,z),false));
         check(dry.isEmpty());
         System.out.println("Village Works water travel routing checks passed");

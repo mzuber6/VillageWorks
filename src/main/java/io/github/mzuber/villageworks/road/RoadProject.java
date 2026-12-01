@@ -7,6 +7,13 @@ public final class RoadProject extends AbstractProject {
     private RoadStyle style=RoadStyle.COUNTRY_TRAIL;
     private GradingMode grading=GradingMode.MINIMAL;
     private ConstructionPlan constructionPlan;
+    private RoadConstruction work;
+    public Optional<RoadConstruction> work(){return Optional.ofNullable(work);}
+    public void commissionConstruction(UUID worker,int fee){
+        if(constructionPlan==null||!constructionPlan.buildable())throw new IllegalStateException("Buildable survey required");
+        startConstruction();work=new RoadConstruction(worker,fee,constructionPlan.cells().size());
+    }
+    public void restoreWork(RoadConstruction work){this.work=work;}
     public RoadStyle style(){return style;}
     public GradingMode grading(){return grading;}
     public int surveyFeeFor(RoadStyle requested){return requested==style?surveyFee():3;}

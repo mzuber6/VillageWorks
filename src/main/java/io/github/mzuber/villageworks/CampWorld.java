@@ -70,7 +70,10 @@ final class CampWorld {
         return true;
     }
     static Optional<WorkerCamp.Site> find(ServerLevel level,BlockPos center,List<Integer> slots,Predicate<BlockPos> reserved){
-        for(int r=6;r<=24;r+=2)for(int dx=-r;dx<=r;dx+=2)for(int dz=-r;dz<=r;dz+=2){
+        return find(level,center,slots,reserved,6,24);
+    }
+    static Optional<WorkerCamp.Site> find(ServerLevel level,BlockPos center,List<Integer> slots,Predicate<BlockPos> reserved,int min,int max){
+        for(int r=min;r<=max;r+=2)for(int dx=-r;dx<=r;dx+=2)for(int dz=-r;dz<=r;dz+=2){
             if(Math.abs(dx)!=r&&Math.abs(dz)!=r)continue;
             int x=center.getX()+dx,z=center.getZ()+dz;
             if(!level.hasChunk(x>>4,z>>4))continue;

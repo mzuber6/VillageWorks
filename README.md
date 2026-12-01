@@ -3,7 +3,87 @@
 A Fabric mod for Minecraft 26.2 that commissions villagers for public works.
 See [implementation plan](IMPLEMENTATION_PLAN.md) for long-term design and progress.
 
-## Phase 3 — employment and camps preview (0.3.4)
+## Phase 4 — physical construction preview (0.4.1)
+
+Replace the old jar with `build/libs/village-works-0.4.1-phase4-preview.jar`
+on both client and server. Back up the test world; road saves migrate from
+v1–v3 to v4, while employment saves remain v3. Do not downgrade after saving.
+Phase 4 is accepted for progression at 0.4.1. The testing checklist remains
+useful for regression and disposable-world testing. See the implementation
+plan for Phase 5 subphases and known limitations.
+
+### Test checklist
+
+1. Survey a short road (around 20–35 blocks, preferably gentle terrain) and
+   ensure its plan is buildable. Keep Phase 3's worker and camp, or hire one.
+2. Open a road marker and select **Commission construction** (or **Construct**
+   in construction planning). Choose an available worker with a campsite,
+   review the labor quote, and select **Pay & start construction**. Survival
+   consumes the quoted emeralds once; Creative labor is free. Materials are
+   still required in Creative for this physical construction preview.
+3. Stock the supply chest with the actual planned blocks. Do not put emeralds
+   in the chest. Try leaving a required material out: independent vegetation
+   clearing, excavation, free path conversion and supplied tasks throughout
+   the entire road can proceed. Earlier incomplete sections no longer prevent
+   work farther along the route; the worker waits only after exhausting
+   available work and checking camp inventory.
+   Add it to the chest and watch the worker resume automatically.
+4. Watch during daytime: the worker visits the camp depot, carries a limited
+   inventory, approaches the planned cells, swings a shovel/pickaxe and
+   changes one operation at a time. The recovered-material chest receives
+   real block drops; reusable recovered blocks are withdrawn before fresh
+   supplies. Operations are grouped by nearest route point in 16-point
+   sections, and each column's dependencies remain ordered.
+5. Reopen the marker or use `/vw construction` with the road selected to see
+   progress, sections, status, paid labor, carried stock and remaining
+   materials. Finished footprint cells are green in the particle preview.
+   Pause and resume with no second labor charge; try restarting mid-work.
+6. Test a new obstruction (e.g. a chest/tree in an upcoming road column).
+   The builder must not destroy a protected or changed block. Remove the
+   obstruction and use **Resume / retry**. Kill a test worker or pause the
+   job and dismiss them; choose **Replace worker** to continue the saved
+   job with another available worker without paying labor again.
+7. Observe night: after the configured work window, the worker returns to
+   camp and attempts to sleep in their assigned bed, then resumes next day.
+   In an expendable Creative world, `/time set day` can make testing faster.
+8. For a longer road, when a new section is at least 128 blocks from a camp
+   with auto relocation enabled, the workers should attempt a safe move
+   near the new work section; if no suitable site exists, retain the current
+   camp. When construction finishes, the worker returns remaining stock
+   and recovery to the corresponding chests.
+9. Test **Cancel construction** separately: completed blocks remain, carried
+   cargo returns to the owner, and paid labor is not refunded.
+
+### 0.4.1 refinements
+
+Chest labels now use a server-tick focus check (rather than one-second polling).
+Boat routing checks hull width, avoids blocked corner targets, permits safe
+adjacent-bank docking, and temporarily avoids a stalled waypoint. Re-test the
+same shoreline; narrow or impassable water channels still may need a different
+route. No save-format changes.
+
+### Configuration
+
+In `config/village-works.properties` the normal labor calculation still
+uses the Phase 2 settings. Additional optional keys:
+
+| Key | Default | Meaning |
+|---|---:|---|
+| construction.carryLimit | 128 | Target number of carried items (recovery may temporarily exceed it) |
+| construction.relocationDistance | 128 | Distance threshold, blocks |
+| construction.workStart | 0 | Daytime tick to begin work |
+| construction.workEnd | 12000 | Daytime tick to return to camp |
+| travel.maxCenters | 16 | Maximum temporary ticket centers per update |
+
+Tickets expire after 80 ticks, follow active workers and hold the depot/next
+work section rather than the entire road. One worker builds each paid road
+in this phase; multiworker section claims are Phase 5. Construction saves
+progress, cargo and payment separately from the world block/chest data;
+normal reload is supported, but hard-crash cross-save atomicity is not
+guaranteed. Difficult navigation, inaccessible banks, obstructions and full
+chests may require intervention. No live server deployment yet.
+
+## Phase 3 — employment and camps reference (0.3.4)
 
 Replace the old jar with `build/libs/village-works-0.3.4-phase3-preview.jar`
 on both client and server. Back up your test world first. The custom roadworker
@@ -20,8 +100,8 @@ profession and outfit require the mod on both sides.
    it and confirm. Leave space around the campfire for tents and chests.
 3. Right-click the campfire or worker to inspect assignments, supplies and
    management options. Aim at either camp chest to see its label. Put some items in both camp chests. Assign another
-   surveyed road and inspect the queue; unassign it again. No actual road
-   construction or labor payment occurs in this preview.
+   surveyed road and inspect the queue; unassign it again. In the historical 0.3.4 build, no actual road
+   construction or labor payment occurs.
 4. Hire another unemployed adult for the same road: recruitment costs 5
    emeralds by default in Survival (Creative exempt), and a new tent should
    appear after that worker reaches camp if there is space in any of four orientations, including nearby
@@ -75,7 +155,7 @@ legs; short-lived travel tickets follow active workers (up to 16 ticket centers
 per update, expire after 80 ticks). Survey planning still requires loaded
 same-dimension markers and route terrain for preflight; existing surveyed
 roads can be assigned/hired at any distance within the same dimension.
-Road construction is still Phase 4. Travel is not guaranteed across impassable
+Road construction is introduced in Phase 4 above. Travel is not guaranteed across impassable
 terrain, and an obstructed arrival waits until the destination is clear.
 A packed camp's chest contents are persisted in the transit order. All living
 workers must reach the pickup/drop-off point before a group move proceeds.

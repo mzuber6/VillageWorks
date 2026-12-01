@@ -9,6 +9,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /** Walk in bounded navigation legs rather than asking vanilla A* for one distant path. */
 final class WorkerTravel {
     private static net.minecraft.server.level.TicketType ticket;
+    private static int maxCenters=16;
+    static void maxCenters(int n){maxCenters=n;}
     private static final java.util.Set<String> held=new java.util.HashSet<>();
     static void register(){
         ticket=net.minecraft.core.Registry.register(net.minecraft.core.registries.BuiltInRegistries.TICKET_TYPE,
@@ -19,7 +21,7 @@ final class WorkerTravel {
         if(ticket==null||!level.getWorldBorder().isWithinBounds(pos))return;
         var chunk=new net.minecraft.world.level.ChunkPos(pos.getX()>>4,pos.getZ()>>4);
         String key=level.dimension().identifier()+":"+chunk;
-        if(held.size()>=16||!held.add(key))return;
+        if(held.size()>=maxCenters||!held.add(key))return;
         // Expiring tickets follow workers; they never force-load the whole route.
         level.getChunkSource().addTicketWithRadius(ticket,chunk,2);
     }

@@ -43,12 +43,31 @@ final class WorkerBoats {
         if(!v.startRiding(boat,true,true)){boat.discard();return null;}
         tracked.put(boat,0);return boat;
     }
+    static boolean clearWaterCell(ServerLevel level,BlockPos pos){
+        // Sample the actual hull width at the waterline rather than treating
+        // a boat like a one-block-wide villager. A flush bank is not a wall.
+        double x=pos.getX()+.5,y=pos.getY()+1.0,z=pos.getZ()+.5;
+        var hull=new net.minecraft.world.phys.AABB(x-.70,y,z-.70,x+.70,y+.65,z+.70);
+        for(int dx:new int[]{-1,1})for(int dz:new int[]{-1,1})if(!level.hasChunk((pos.getX()+dx)>>4,(pos.getZ()+dz)>>4))return false;
+        return !level.getBlockCollisions(null,hull).iterator().hasNext();
+    }
+    private static boolean clearStep(Boat b,double dx,double dz){
+        return !b.level().getBlockCollisions(b,b.getBoundingBox().move(dx,0,dz)).iterator().hasNext();
+    }
     static void drive(Boat b,BlockPos target){
         double dx=target.getX()+.5-b.getX(),dz=target.getZ()+.5-b.getZ(),length=Math.hypot(dx,dz);
         if(length<.04){b.setDeltaMovement(0,b.getDeltaMovement().y,0);b.setPaddleState(false,false);return;}
         double speed=Math.min(.23,length*.45);
-        b.setYRot((float)(Math.atan2(dz,dx)*180/Math.PI-90));
-        b.setDeltaMovement(dx/length*speed,b.getDeltaMovement().y,dz/length*speed);
+        double vx=dx/length*speed,vz=dz/length*speed;
+        if(!clearStep(b,vx,vz)){
+            // Don't keep pushing diagonally into a corner. Slide along a
+            // clear axis first; the route-level stall detector can reroute.
+            if(Math.abs(vx)>0.015&&clearStep(b,vx,0))vz=0;
+            else if(Math.abs(vz)>0.015&&clearStep(b,0,vz))vx=0;
+            else {brake(b);return;}
+        }
+        b.setYRot((float)(Math.atan2(vz,vx)*180/Math.PI-90));
+        b.setDeltaMovement(vx,b.getDeltaMovement().y,vz);
         b.setPaddleState(true,true);
     }
     static void brake(Boat b){b.setDeltaMovement(0,b.getDeltaMovement().y,0);b.setPaddleState(false,false);}

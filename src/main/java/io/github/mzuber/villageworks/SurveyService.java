@@ -39,6 +39,10 @@ final class SurveyService {
     private final Map<UUID,OrderOffer> orderOffers=new HashMap<>();
     private final MarkerLabels labels=new MarkerLabels();
     private final EmploymentService employment=new EmploymentService();
+    private final ConstructionService construction=new ConstructionService();
+    private record BuildOffer(UUID road,UUID worker,ConstructionPlan plan,int fee,boolean replacement){}
+    private final Map<UUID,BuildOffer> buildOffers=new HashMap<>();
+    private final Map<UUID,UUID> cancelOffers=new HashMap<>();
     private final Map<UUID, RoadMarker> pending = new HashMap<>();
     private final Map<UUID, SurveyJob> jobs = new HashMap<>();
     private record SurveyOffer(Villager villager, UUID roadId,RoadStyle style) {}
@@ -60,7 +64,7 @@ final class SurveyService {
         }
     }
     void load(MinecraftServer server) {
-        costs=PlanningCosts.load();
+        costs=PlanningCosts.load();construction.load();
         employment.load(server);
         store = new RoadStore(server.getWorldPath(LevelResource.ROOT).resolve("villageworks/roads.dat"));
         try { registry = store.load(); } catch (IOException | RuntimeException e) {
@@ -69,10 +73,11 @@ final class SurveyService {
     }
     void stop(MinecraftServer server) {
         for (var job : jobs.values()) releaseWorker(job.villager);
-        WorkerTravel.clear();employment.stop();labels.clear(server); surveyCandidates.clear();testOffers.clear();testBuilder.clear();clicked.clear(); orderOffers.clear(); jobs.clear(); surveyOffers.clear(); selected.clear(); pending.clear(); preview.clear(); registry = null;
+        construction.clear();buildOffers.clear();cancelOffers.clear();WorkerTravel.clear();employment.stop();labels.clear(server); surveyCandidates.clear();testOffers.clear();testBuilder.clear();clicked.clear(); orderOffers.clear(); jobs.clear(); surveyOffers.clear(); selected.clear(); pending.clear(); preview.clear(); registry = null;
     }
     void workerDeath(Entity entity){if(entity instanceof Villager v)WorkerBoats.recover(v);employment.death(entity);}
-    private boolean surveying(UUID worker){return jobs.values().stream().anyMatch(job->job.workerId().equals(worker));}
+    private boolean surveyOnly(UUID worker){return jobs.values().stream().anyMatch(job->job.workerId().equals(worker));}
+    private boolean surveying(UUID worker){return surveyOnly(worker)||construction.busy(registry,worker);}
     private void save() {
         try { store.save(registry); } catch (IOException e) {
             registry = null;
@@ -150,6 +155,16 @@ final class SurveyService {
             .then(literal("reorder").executes(c -> run(c.getSource(),this::openOrder)))
             .then(literal("applyorder").then(argument("token",StringArgumentType.word()).then(argument("order",StringArgumentType.greedyString())
                 .executes(c -> run(c.getSource(),p -> applyOrder(p,UUID.fromString(StringArgumentType.getString(c,"token")),StringArgumentType.getString(c,"order")))))))
+            .then(literal("construction").executes(c->run(c.getSource(),this::constructionMenu)))
+            .then(literal("buildworkers").executes(c->run(c.getSource(),p->constructionWorkers(p,false))))
+            .then(literal("replaceworker").executes(c->run(c.getSource(),p->constructionWorkers(p,true))))
+            .then(literal("buildoffer").then(argument("id",StringArgumentType.word()).executes(c->run(c.getSource(),p->constructionOffer(p,UUID.fromString(StringArgumentType.getString(c,"id")),false)))))
+            .then(literal("replaceoffer").then(argument("id",StringArgumentType.word()).executes(c->run(c.getSource(),p->constructionOffer(p,UUID.fromString(StringArgumentType.getString(c,"id")),true)))))
+            .then(literal("buildconfirm").executes(c->run(c.getSource(),this::constructionConfirm)))
+            .then(literal("buildpause").executes(c->run(c.getSource(),this::constructionPause)))
+            .then(literal("buildresume").executes(c->run(c.getSource(),this::constructionResume)))
+            .then(literal("buildcancel").executes(c->run(c.getSource(),this::constructionCancelOffer)))
+            .then(literal("buildcancelconfirm").executes(c->run(c.getSource(),this::constructionCancel)))
             .then(literal("planning").executes(c -> run(c.getSource(),p -> planningMenu(p,active(p)))))
             .then(literal("style").then(argument("value",StringArgumentType.word()).executes(c -> run(c.getSource(),p -> {
                 var road=active(p); configure(p,road,RoadStyle.valueOf(StringArgumentType.getString(c,"value")),road.grading());
@@ -190,7 +205,7 @@ final class SurveyService {
             .then(literal("survey").executes(c -> run(c.getSource(),p->confirmSurvey(p,false))))
             .then(literal("surveyrelocate").executes(c -> run(c.getSource(),p->confirmSurvey(p,true))))
             .then(literal("preview").executes(c -> run(c.getSource(),p -> {
-                var road=active(p); if(road.status()!=ProjectStatus.READY) throw new IllegalStateException("No current survey");
+                var road=active(p); if(road.status()!=ProjectStatus.READY&&road.work().isEmpty()) throw new IllegalStateException("No current survey");
                 if(!preview.add(p.getUUID())) { preview.remove(p.getUUID()); message(p,"Preview off"); }
                 else {
                     if(road.constructionPlan().isEmpty()) {
@@ -257,9 +272,10 @@ final class SurveyService {
             }
             if(focusIndex>=0)actions.add(action("Remove waypoint "+(focusIndex+1),"vw remove "+(focusIndex+1)));
         }
-        if(road.status()==ProjectStatus.READY)actions.add(action(preview.contains(p.getUUID())?"Hide preview":"Show preview","vw preview"));
+        if(road.status()==ProjectStatus.READY||road.work().isPresent())actions.add(action(road.work().isPresent()?"Construction progress":"Commission construction","vw construction"));
+        if(road.status()==ProjectStatus.READY||road.work().isPresent())actions.add(action(preview.contains(p.getUUID())?"Hide preview":"Show preview","vw preview"));
         actions.add(action("All roads","vw list"));
-        String summary=road.status()+" | "+feeLabel(p,road)+" | "+road.style().label+
+        String summary=road.status()+" | "+(road.work().isPresent()?"Labor paid: "+road.work().get().fee()+" emeralds":feeLabel(p,road))+" | "+road.style().label+
             (road.status()==ProjectStatus.READY?" | "+String.format(Locale.ROOT,"%.1f",RoadPlanner.length(road.route()))+" blocks":"");
         if(menu(p,"road",road.name(),summary,rows,actions))return;
         var body=new StringBuilder(road.status()+" | "+feeLabel(p,road)+"\n");
@@ -297,8 +313,114 @@ final class SurveyService {
         }
         if(road.status()==ProjectStatus.PLANNING||road.status()==ProjectStatus.READY)
             buttons.add(SurveyDialogs.button("Construction planning","/vw planning"));
+        if(road.status()==ProjectStatus.READY||road.work().isPresent())buttons.add(SurveyDialogs.button("Construction","/vw construction"));
         buttons.add(SurveyDialogs.button("All roads","/vw list"));
         SurveyDialogs.open(p,road.name(),body.toString(),inputs,buttons);
+    }
+    private void constructionDialog(ServerPlayer p,String title,String subtitle,List<RoadMenuPayload.Row> rows,List<RoadMenuPayload.Row> actions){
+        if(menu(p,"construction",title,subtitle,rows,actions))return;
+        var body=new StringBuilder(subtitle);var buttons=new ArrayList<ActionButton>();
+        for(var r:rows){body.append("\n").append(r.label()).append(": ").append(r.detail());if(!r.command().isEmpty())buttons.add(SurveyDialogs.button(r.label(),"/"+r.command()));}
+        for(var r:actions)buttons.add(SurveyDialogs.button(r.label(),"/"+r.command()));
+        SurveyDialogs.open(p,title,body.toString(),List.of(),buttons);
+    }
+    private void constructionMenu(ServerPlayer p){
+        var road=active(p);var plan=road.constructionPlan().orElseThrow(()->new IllegalStateException("Refresh or commission a survey first."));
+        var rows=new ArrayList<RoadMenuPayload.Row>();var actions=new ArrayList<RoadMenuPayload.Row>();
+        if(road.work().isEmpty()){
+            if(road.status()!=ProjectStatus.READY)throw new IllegalStateException("Survey the road first.");
+            rows.add(row("Labor",costs.fee(plan)+" emeralds"+(p.isCreative()?" (free in Creative)":""),"",false));
+            rows.add(row("Operations",Integer.toString(WorkSections.total(plan)),"",false));
+            plan.materials().forEach((id,n)->rows.add(row(id.replace("minecraft:","").replace('_',' '),n+" required","",false)));
+            if(plan.buildable())actions.add(action("Choose worker","vw buildworkers"));
+            else rows.add(row("Not buildable","Resolve survey issues and refresh estimate.","",false));
+        }else{
+            var work=road.work().get();var layout=construction.layout(road);int total=WorkSections.total(plan),section=layout.current(plan,work);
+            var record=employment.worker(work.worker());
+            rows.add(row("Progress",work.completed()+" / "+total+" operations ("+(total==0?100:100L*work.completed()/total)+"%)","",false));
+            rows.add(row("Earliest unfinished section",Math.min(section+1,layout.sections().size())+" / "+layout.sections().size(),"",false));
+            rows.add(row("Worker",record==null||record.deceased()?"Unavailable":"Roadworker "+(record.tent()+1),"",false));
+            rows.add(row("Status",work.note(),"",false));
+            rows.add(row("Paid labor",work.fee()+" emeralds","",false));
+            rows.add(row("Carried items",Integer.toString(work.carried()),"",false));
+            var remaining=new ArrayList<Integer>();for(int i=0;i<plan.cells().size();i++)remaining.add(i);
+            WorkSections.needs(plan,work,remaining).forEach((id,n)->rows.add(row(id.replace("minecraft:","").replace('_',' '),n+" remaining | "+work.available(id)+" carried","",false)));
+            if(ConstructionService.active(road.status()))actions.add(action("Pause","vw buildpause"));
+            if(road.status()==ProjectStatus.PAUSED||road.status()==ProjectStatus.BLOCKED){actions.add(action("Resume / retry","vw buildresume"));actions.add(action("Replace worker","vw replaceworker"));}
+            if(ConstructionService.active(road.status())||road.status()==ProjectStatus.PAUSED)actions.add(action("Cancel construction","vw buildcancel"));
+        }
+        actions.add(action("Back to road","vw details"));
+        constructionDialog(p,road.name()+" construction",road.status()+" | Materials come from camp chests.",rows,actions);
+    }
+    private void constructionWorkers(ServerPlayer p,boolean replace){
+        var road=active(p);var plan=road.constructionPlan().orElseThrow(()->new IllegalStateException("Survey required"));
+        if(replace?(road.work().isEmpty()||!(road.status()==ProjectStatus.PAUSED||road.status()==ProjectStatus.BLOCKED)):(road.status()!=ProjectStatus.READY||!plan.buildable()))
+            throw new IllegalStateException("Road is not available.");
+        var workers=employment.constructionWorkers(p.getUUID(),road.markers().getFirst().dimension(),this::surveying);
+        var rows=workers.stream().map(w->{
+            var e=p.level().getEntityInAnyDimension(w.entity());
+            String name=e instanceof Villager v&&v.getCustomName()!=null?v.getCustomName().getString():"Roadworker "+(w.tent()+1);
+            var camp=employment.campFor(w.entity());
+            String campName=registry.find(camp.homeProject()).map(AbstractProject::name).orElse("Camp");
+            return row(name,campName+(w.assignments().contains(road.id())?" | Assigned":""),(replace?"vw replaceoffer ":"vw buildoffer ")+w.entity(),false);
+        }).toList();
+        constructionDialog(p,replace?"Replace worker":"Choose construction worker",rows.isEmpty()?"Hire an available worker with a campsite first.":"Choose one worker; more simultaneous builders arrive in Phase 5.",rows,List.of(action("Back","vw construction")));
+    }
+    private void constructionOffer(ServerPlayer p,UUID worker,boolean replacement){
+        var road=active(p);var plan=road.constructionPlan().orElseThrow();
+        if(replacement?(road.work().isEmpty()||!(road.status()==ProjectStatus.PAUSED||road.status()==ProjectStatus.BLOCKED)):(road.status()!=ProjectStatus.READY||!plan.buildable()))
+            throw new IllegalStateException("Road is not available.");
+        if(employment.constructionWorkers(p.getUUID(),road.markers().getFirst().dimension(),this::surveying).stream().noneMatch(w->w.entity().equals(worker)))throw new IllegalStateException("Worker unavailable.");
+        int fee=replacement||p.isCreative()?0:costs.fee(plan);
+        buildOffers.put(p.getUUID(),new BuildOffer(road.id(),worker,plan,fee,replacement));
+        constructionDialog(p,replacement?"Confirm replacement":"Confirm construction",road.name()+" | "+fee+" emeralds. Supply real blocks in camp chests.",List.of(),List.of(action(replacement?"Replace and resume":"Pay & start construction","vw buildconfirm"),action("Back","vw construction")));
+    }
+    private void constructionConfirm(ServerPlayer p){
+        var road=active(p);var offer=buildOffers.remove(p.getUUID());
+        var plan=road.constructionPlan().orElseThrow();
+        if(offer==null||!offer.road.equals(road.id())||!offer.plan.equals(plan))throw new IllegalStateException("Reopen the construction offer.");
+        if(offer.replacement?(road.work().isEmpty()||!(road.status()==ProjectStatus.PAUSED||road.status()==ProjectStatus.BLOCKED)):(road.status()!=ProjectStatus.READY||!plan.buildable()))throw new IllegalStateException("Road state changed.");
+        var w=employment.constructionWorkers(p.getUUID(),road.markers().getFirst().dimension(),this::surveying).stream().filter(x->x.entity().equals(offer.worker)).findFirst().orElseThrow(()->new IllegalStateException("Worker unavailable."));
+        int fee=offer.replacement||p.isCreative()?0:costs.fee(plan);
+        if(fee!=offer.fee)throw new IllegalStateException("Labor quote changed. Reopen offer.");
+        var inv=p.getInventory();int total=0;for(int i=0;i<36;i++)if(inv.getItem(i).is(Items.EMERALD))total+=inv.getItem(i).getCount();
+        if(total<fee)throw new IllegalStateException("Labor costs "+fee+" emeralds.");
+        employment.assignConstruction(w,road.id());
+        var before=new HashMap<Integer,net.minecraft.world.item.ItemStack>();int remaining=fee;
+        for(int i=0;i<36&&remaining>0;i++)if(inv.getItem(i).is(Items.EMERALD)){
+            var stack=inv.getItem(i);before.put(i,stack.copy());int n=Math.min(remaining,stack.getCount());stack.shrink(n);remaining-=n;
+        }
+        try{
+            if(offer.replacement){
+                var work=road.work().get();work.worker(w.entity());work.depot(true);work.note("Replacement worker assigned");road.continueConstruction();
+            }else road.commissionConstruction(w.entity(),fee);
+            save();
+        }catch(RuntimeException e){before.forEach(inv::setItem);inv.setChanged();throw e;}
+        inv.setChanged();constructionMenu(p);
+    }
+    private void constructionPause(ServerPlayer p){
+        var road=active(p);var w=road.work().orElseThrow();road.pause();w.note("Paused by owner");save();stopBuilder(p,w);constructionMenu(p);
+    }
+    private void stopBuilder(ServerPlayer p,RoadConstruction w){
+        var entity=p.level().getEntityInAnyDimension(w.worker());if(entity instanceof Villager v){releaseWorker(v);ConstructionService.clearTool(v);}
+    }
+    private void constructionResume(ServerPlayer p){
+        var road=active(p);var w=road.work().orElseThrow();
+        if(road.status()!=ProjectStatus.PAUSED&&road.status()!=ProjectStatus.BLOCKED)throw new IllegalStateException("Construction is not paused.");
+        var record=employment.worker(w.worker());var camp=employment.campFor(w.worker());
+        if(record==null||record.deceased()||camp==null||camp.site()==null||surveyOnly(w.worker())||employment.travelling(w.worker())||
+            registry.all().stream().anyMatch(x->!x.id().equals(road.id())&&x instanceof RoadProject other&&ConstructionService.active(other.status())&&other.work().map(o->o.worker().equals(w.worker())).orElse(false)))
+            throw new IllegalStateException("Worker unavailable. Choose a replacement.");
+        road.continueConstruction();w.note("Resuming construction");save();constructionMenu(p);
+    }
+    private void constructionCancelOffer(ServerPlayer p){
+        var road=active(p);if(road.work().isEmpty()||!(ConstructionService.active(road.status())||road.status()==ProjectStatus.PAUSED))throw new IllegalStateException("No active construction.");
+        cancelOffers.put(p.getUUID(),road.id());
+        constructionDialog(p,"Cancel construction",road.name()+" | Completed blocks remain. Paid labor is not refunded; carried supplies and recovered items return to you.",List.of(),List.of(action("Confirm cancellation","vw buildcancelconfirm"),action("Back","vw construction")));
+    }
+    private void constructionCancel(ServerPlayer p){
+        var road=active(p);if(!road.id().equals(cancelOffers.remove(p.getUUID()))||!(ConstructionService.active(road.status())||road.status()==ProjectStatus.PAUSED))throw new IllegalStateException("Open cancellation confirmation first.");
+        var w=road.work().orElseThrow();construction.returnCargo(p,w);road.cancel();w.note("Cancelled by owner");save();stopBuilder(p,w);constructionMenu(p);
     }
     private void configure(ServerPlayer p,RoadProject road,RoadStyle style,GradingMode grading) {
         road.configure(style,grading);
@@ -506,7 +628,7 @@ final class SurveyService {
         var offer=surveyOffers.get(p.getUUID());
         if(offer==null||!offer.roadId.equals(active(p).id()))throw new IllegalStateException("Select the offered road and talk to the villager again.");
         var v=offer.villager;
-        if(v==null||!v.isAlive()||v.level()!=p.level()||p.distanceToSqr(v)>36||!employment.eligible(p,v))
+        if(v==null||!v.isAlive()||v.level()!=p.level()||p.distanceToSqr(v)>36||!employment.eligible(p,v)||surveying(v.getUUID()))
             throw new IllegalStateException("Talk to a nearby available roadworker or unemployed villager first.");
         if(offer.style==null)throw new IllegalStateException("Choose the road width first.");
         if(relocate&&!employment.canRelocate(v,active(p)))throw new IllegalStateException("This worker already belongs to this road's camp.");
@@ -614,17 +736,21 @@ final class SurveyService {
     void tick(MinecraftServer server) {
         if(registry==null)return;
         WorkerTravel.tickSwimmers();
+        labels.updateHover(server);
         if(++ticks%20!=0)return;
         clicked.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         orderOffers.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         labels.update(server,registry,employment.markerLabels(registry));
         WorkerTravel.beginTick();
-        employment.tick(server,registry,this::surveying);
+        employment.tick(server,registry,id->surveyOnly(id)||construction.running(registry,id));
+        construction.tick(server,registry,employment,this::surveying,this::save);
+        if(registry==null)return;
         pending.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         selected.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         surveyOffers.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         surveyCandidates.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         testOffers.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
+        buildOffers.keySet().removeIf(id->server.getPlayerList().getPlayer(id)==null);cancelOffers.keySet().removeIf(id->server.getPlayerList().getPlayer(id)==null);
         preview.removeIf(id -> server.getPlayerList().getPlayer(id)==null);
         for(var id:List.copyOf(jobs.keySet())) {
             var j=jobs.get(id); var v=j.villager; var point=j.route.get(j.index);
@@ -652,14 +778,16 @@ final class SurveyService {
         }
         for(var p:server.getPlayerList().getPlayers()) if(preview.contains(p.getUUID())) {
             var road=registry.find(selected.get(p.getUUID())).map(r->(RoadProject)r).orElse(null);
-            if(road==null || road.status()!=ProjectStatus.READY || !road.markers().getFirst().dimension().equals(p.level().dimension().identifier().toString())) continue;
+            if(road==null || (road.status()!=ProjectStatus.READY&&road.work().isEmpty()) || !road.markers().getFirst().dimension().equals(p.level().dimension().identifier().toString())) continue;
             var plan=road.constructionPlan().orElse(null);
             if(plan==null)continue;
             var terrain=new PlanningTerrain(p.level());
             int rendered=0;
+            int cellIndex=-1;
             for(var cell:plan.cells()) {
+                cellIndex++;
                 if(p.distanceToSqr(cell.x()+.5,cell.y(),cell.z()+.5)>48*48||!p.level().hasChunk(cell.x()>>4,cell.z()>>4))continue;
-                int color=previewColor(cell,terrain);
+                int color=road.work().isPresent()&&road.work().get().done(cellIndex)==cell.tasks().size()&&cell.status()==ConstructionPlan.Status.READY?0x6EE7A0:previewColor(cell,terrain);
                 int displayY=Math.max(cell.y(),terrain.height(cell.x(),cell.z()).orElse(cell.y()));
                 p.level().sendParticles(p,new DustParticleOptions(color,.9f),false,false,
                     cell.x()+.5,displayY+.15,cell.z()+.5,1,0,0,0,0);

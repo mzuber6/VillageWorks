@@ -53,6 +53,40 @@ final class EmploymentService {
     private void save(){
         requireData();try{store.save(data);}catch(IOException e){throw new IllegalStateException("Employment save failed",e);}
     }
+    WorkerRecord worker(UUID id){return data==null?null:data.worker(id);}
+    WorkerCamp campFor(UUID id){var w=worker(id);return w==null?null:data.camp(w.camp());}
+    List<WorkerRecord> constructionWorkers(UUID owner,String dimension,Predicate<UUID> busy){
+        if(data==null)return List.of();
+        return data.workers().stream().filter(w->w.owner().equals(owner)&&!w.deceased()&&!busy.test(w.entity())&&data.journey(w.camp())==null)
+            .filter(w->{var c=data.camp(w.camp());return c!=null&&c.site()!=null&&c.site().dimension().equals(dimension);}).toList();
+    }
+    void assignConstruction(WorkerRecord w,UUID road){if(!w.assignments().contains(road)){w.assign(road);try{save();}catch(RuntimeException e){w.unassign(road);throw e;}}}
+    void checkpoint(){if(data!=null)save();}
+    void maintainWorker(WorkerRecord w,Villager v,ServerLevel level,WorkerCamp.Site site){
+        remember(w,v);WorkerProfession.employ(v,level);
+        var bed=CampWorld.bed(site,w.placement());if(level.hasChunkAt(bed))claimBed(v,level,bed);
+    }
+    boolean autoMove(WorkerRecord w,ServerLevel level,BlockPos next,ProjectRegistry roads,Predicate<UUID> busy,int distance){
+        var camp=campFor(w.entity());var old=camp==null?null:camp.site();
+        if(old==null||!camp.autoRelocate()||data.journey(camp.id())!=null||
+            CampWorld.fire(old).distSqr(next)<(double)distance*distance)return false;
+        var members=data.atCamp(camp.id());
+        if(members.stream().anyMatch(m->!m.entity().equals(w.entity())&&busy.test(m.entity())))return false;
+        var blocked=reserved(roads,level);
+        var slots=List.of(0);
+        var target=CampWorld.find(level,next,slots,blocked,16,32).orElse(null);
+        if(target==null)return false;
+        var placements=new ArrayList<CampLayout.Placement>();var tents=new LinkedHashMap<UUID,CampLayout.Placement>();
+        for(var member:members){
+            var placement=CampWorld.findTent(level,target,placements,blocked).orElse(null);
+            if(placement==null)return false;
+            placements.add(placement);tents.put(member.entity(),placement);
+        }
+        if(!CampWorld.fits(level,target,CampLayout.layout(false,placements),blocked))return false;
+        data.journey(new CampJourney(camp.id(),camp.id(),target,tents,false,true,false,new byte[0]));
+        try{save();}catch(RuntimeException e){data.finishJourney(camp.id());throw e;}
+        return true;
+    }
     boolean employed(Villager v){return data!=null&&data.worker(v.getUUID())!=null;}
     boolean eligible(ServerPlayer p,Villager v){
         if(v.isBaby()||!v.isAlive())return false;
@@ -169,7 +203,7 @@ final class EmploymentService {
             road.constructionPlan().map(ConstructionPlan::buildable).orElse(false)&&!road.markers().isEmpty()&&
             road.markers().getFirst().dimension().equals(CampWorld.dimension(p.level())))
             .map(r->row(r.name(),"Recruitment: "+(p.isCreative()?0:recruitment(p,v,(RoadProject)r))+" emeralds","vw hireoffer "+r.id())).limit(512).toList();
-        send(p,"Hire roadworker","Choose a surveyed road. Construction labor is charged in Phase 4.",rows,List.of(action("Survey a road","vw surveyroads")));
+        send(p,"Hire roadworker","Choose a surveyed road. Construction labor is charged when commissioned.",rows,List.of(action("Survey a road","vw surveyroads")));
     }
     void hireOffer(ServerPlayer p,Villager v,UUID roadId,ProjectRegistry roads){
         var road=roads.find(roadId).filter(r->r.owner().equals(p.getUUID())&&r instanceof RoadProject selected&&selected.status()==ProjectStatus.READY&&
@@ -241,7 +275,7 @@ final class EmploymentService {
         for(var w:data.atCamp(id)){
             var entity=p.level().getEntityInAnyDimension(w.entity());
             String label=entity instanceof Villager v&&v.getCustomName()!=null?v.getCustomName().getString():"Roadworker "+(w.tent()+1);
-            rows.add(row(label,w.deceased()?"Deceased":travelling(w.entity())?"Traveling / setting up":surveying.test(w.entity())?"Surveying":w.assignments().isEmpty()?"Available":"Assigned: "+name(roads,w.assignments().getFirst()),"vw worker "+w.entity()));
+            rows.add(row(label,w.deceased()?"Deceased":travelling(w.entity())?"Traveling / setting up":surveying.test(w.entity())?"Working":w.assignments().isEmpty()?"Available":"Assigned: "+name(roads,w.assignments().getFirst()),"vw worker "+w.entity()));
         }
         var site=camp.site();
         if(site!=null){
@@ -250,12 +284,22 @@ final class EmploymentService {
             if(site.dimension().equals(CampWorld.dimension(p.level()))&&CampWorld.intact(p.level(),site)){
                 try{
                     var supplied=new HashMap<String,Integer>();
-                    for(var stack:CampWorld.contents(p.level(),site,false))if(!stack.isEmpty())
+                    for(boolean recovery:new boolean[]{false,true})for(var stack:CampWorld.contents(p.level(),site,recovery))if(!stack.isEmpty())
                         supplied.merge(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),stack.getCount(),Integer::sum);
                     var required=new TreeMap<String,Integer>();
                     var projects=new LinkedHashSet<UUID>();for(var w:data.atCamp(camp.id()))if(!w.deceased())projects.addAll(w.assignments());
-                    for(var id2:projects)roads.find(id2).filter(r->r instanceof RoadProject).map(r->(RoadProject)r).flatMap(RoadProject::constructionPlan).ifPresent(plan->
-                        plan.materials().forEach((material,n)->required.merge(material,n,Integer::sum)));
+                    for(var id2:projects)roads.find(id2).filter(r->r instanceof RoadProject).map(r->(RoadProject)r).ifPresent(road->{
+                        if(road.status()==ProjectStatus.COMPLETED||road.status()==ProjectStatus.CANCELLED)return;
+                        road.constructionPlan().ifPresent(plan->{
+                            var work=road.work().orElse(null);
+                            if(work==null)plan.materials().forEach((material,n)->required.merge(material,n,Integer::sum));
+                            else{
+                                for(int i=0;i<plan.cells().size();i++){var tasks=plan.cells().get(i).tasks();for(int t=work.done(i);t<tasks.size();t++)if(!tasks.get(t).supply().isEmpty())required.merge(tasks.get(t).supply(),1,Integer::sum);}
+                                var builder=data.worker(work.worker());
+                                if(builder!=null&&builder.camp().equals(camp.id())){work.supplies().forEach((material,n)->supplied.merge(material,n,Integer::sum));work.recovered().forEach((material,n)->supplied.merge(material,n,Integer::sum));}
+                            }
+                        });
+                    });
                     required.forEach((material,n)->rows.add(row(material.replace("minecraft:","").replace('_',' '),
                         "Supplied "+supplied.getOrDefault(material,0)+" / "+n,"")));
                 }catch(RuntimeException ignored){rows.add(row("Supply status","Chest unavailable",""));}
@@ -273,7 +317,7 @@ final class EmploymentService {
         if(!w.deceased()&&!surveying.test(id)&&data.journey(w.camp())==null){buttons.add(action("Transfer to another camp","vw transferlist"));buttons.add(action("Assign a road","vw assignlist"));buttons.add(action("Survey a road","vw workersurvey "+w.entity()));}
         if(!surveying.test(id)&&data.journey(w.camp())==null)buttons.add(action("Dismiss worker","vw dismissworker"));
         buttons.add(action("Camp","vw camp "+w.camp()));
-        send(p,"Roadworker "+(w.tent()+1),w.deceased()?"Deceased":travelling(id)?"Camp journey in progress":surveying.test(id)?"Survey in progress":"Click a queued road to remove it. Construction arrives in Phase 4.",rows,buttons);
+        send(p,"Roadworker "+(w.tent()+1),w.deceased()?"Deceased":travelling(id)?"Camp journey in progress":surveying.test(id)?"Work in progress":"Click a queued road to remove it. Commission construction from the road menu.",rows,buttons);
     }
     Villager surveyWorker(ServerPlayer p,UUID id){
         var w=ownWorker(p,id);var e=p.level().getEntityInAnyDimension(w.entity());
@@ -283,7 +327,7 @@ final class EmploymentService {
     void assignList(ServerPlayer p,ProjectRegistry roads){
         var w=ownWorker(p,chosenWorker.get(p.getUUID()));if(w.deceased())throw new IllegalStateException("Worker is deceased");
         var rows=roads.ownedBy(p.getUUID()).stream().filter(r->r instanceof RoadProject road&&road.status()==ProjectStatus.READY&&road.constructionPlan().map(ConstructionPlan::buildable).orElse(false))
-            .map(r->row(r.name(),"Queue construction | Labor charged in Phase 4","vw assignroad "+r.id())).limit(512).toList();
+            .map(r->row(r.name(),"Queue construction | Commission from road menu","vw assignroad "+r.id())).limit(512).toList();
         send(p,"Assign construction road","Choose a surveyed, buildable road.",rows,List.of(action("Back","vw worker "+w.entity())));
     }
     void assign(ServerPlayer p,UUID roadId,ProjectRegistry roads,Predicate<UUID> surveying){
@@ -517,7 +561,7 @@ final class EmploymentService {
             if(site!=null&&v.getBrain().getMemory(MemoryModuleType.HOME).map(home->home.pos().equals(CampWorld.bed(site,w.placement()))).orElse(false)){
                 v.releasePoi(MemoryModuleType.HOME);v.getBrain().eraseMemory(MemoryModuleType.HOME);
             }
-            WorkerTravel.stop(v);WorkerBoats.recover(v);WorkerProfession.dismiss(v,level,w.originalXp());
+            WorkerTravel.stop(v);WorkerBoats.recover(v);ConstructionService.clearTool(v);WorkerProfession.dismiss(v,level,w.originalXp());
         }
         data.removeWorker(w.entity());if(last)data.removeCamp(camp.id());save();
         msg(p,"Worker dismissed.");camps(p,roads);
@@ -560,7 +604,7 @@ final class EmploymentService {
             for(var level:server.getAllLevels())if(CampWorld.dimension(level).equals(site.dimension())){
                 var entity=level.getEntityInAnyDimension(w.entity());
                 if(entity instanceof Villager v&&v.isAlive()&&v.level()==level){
-                    remember(w,v);WorkerProfession.employ(v,level);
+                    remember(w,v);WorkerProfession.employ(v,level);ConstructionService.clearTool(v);
                     if((!CampWorld.intact(level,site)&&WorkerBoats.ridden(v)==null)||v.isSleeping()||v.isOnFire()||v.getLastHurtByMob()!=null)break;
                     var bed=CampWorld.bed(site,w.placement());
                     if(level.hasChunkAt(bed))claimBed(v,level,bed);

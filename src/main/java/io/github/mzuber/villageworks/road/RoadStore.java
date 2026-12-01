@@ -13,7 +13,7 @@ public final class RoadStore {
         var registry = new ProjectRegistry();
         if (!Files.exists(file)) return registry;
         try (var in = new DataInputStream(Files.newInputStream(file))) {
-            int version=in.readInt(); if(version!=1&&version!=2&&version!=3)throw new IOException("Unsupported road data version");
+            int version=in.readInt(); if(version!=1&&version!=2&&version!=3&&version!=4)throw new IOException("Unsupported road data version");
             for (int n = count(in, 10000); n > 0; n--) {
                 UUID id = UUID.fromString(in.readUTF()), owner = UUID.fromString(in.readUTF());
                 String name = in.readUTF();
@@ -36,10 +36,25 @@ public final class RoadStore {
                     var plan=in.readBoolean()?readPlan(in):null;
                     road.restorePlanning(style,grading,status==ProjectStatus.PLANNING?null:plan);
                 }
+                if(version>=4&&in.readBoolean()){
+                    var plan=road.constructionPlan().orElseThrow(()->new IOException("Work has no plan"));
+                    UUID worker=UUID.fromString(in.readUTF());int fee=in.readInt();
+                    var work=new RoadConstruction(worker,fee,plan.cells().size());
+                    int cells=count(in,100000);if(cells!=work.cells()||fee<0)throw new IOException("Invalid work snapshot");
+                    for(int i=0;i<cells;i++){int done=count(in,4096);if(done>plan.cells().get(i).tasks().size())throw new IOException("Invalid task progress");work.restoreDone(i,done);}
+                    readCargo(in,work.supplies());readCargo(in,work.recovered());
+                    work.depot(in.readBoolean());work.relocationChecked(in.readInt());work.note(in.readUTF());road.restoreWork(work);
+                }
                 registry.register(road);
             }
         }
         return registry;
+    }
+    private static void readCargo(DataInputStream in,Map<String,Integer> cargo)throws IOException{
+        for(int n=count(in,4096);n>0;n--){String key=in.readUTF();int amount=count(in,1000000);if(amount>0)cargo.put(key,amount);}
+    }
+    private static void writeCargo(DataOutputStream out,Map<String,Integer> cargo)throws IOException{
+        out.writeInt(cargo.size());for(var e:cargo.entrySet()){out.writeUTF(e.getKey());out.writeInt(e.getValue());}
     }
     private static ConstructionPlan readPlan(DataInputStream in)throws IOException {
         var cells=new ArrayList<ConstructionPlan.Cell>();
@@ -74,7 +89,7 @@ public final class RoadStore {
         Path tmp = Files.createTempFile(file.getParent(),"roads-", ".tmp");
         try {
             try (var out = new DataOutputStream(Files.newOutputStream(tmp))) {
-                out.writeInt(3); out.writeInt(registry.all().size());
+                out.writeInt(4); out.writeInt(registry.all().size());
                 for (var project : registry.all()) {
                     var road = (RoadProject)project;
                     out.writeUTF(road.id().toString()); out.writeUTF(road.owner().toString());
@@ -88,6 +103,12 @@ public final class RoadStore {
                     out.writeUTF(road.style().name());out.writeUTF(road.grading().name());
                     out.writeBoolean(road.constructionPlan().isPresent());
                     if(road.constructionPlan().isPresent())writePlan(out,road.constructionPlan().get());
+                    out.writeBoolean(road.work().isPresent());
+                    if(road.work().isPresent()){
+                        var work=road.work().get();out.writeUTF(work.worker().toString());out.writeInt(work.fee());out.writeInt(work.cells());
+                        for(int i=0;i<work.cells();i++)out.writeInt(work.done(i));
+                        writeCargo(out,work.supplies());writeCargo(out,work.recovered());out.writeBoolean(work.depot());out.writeInt(work.relocationChecked());out.writeUTF(work.note());
+                    }
                 }
             }
             Files.move(tmp,file,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
